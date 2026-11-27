@@ -1,6 +1,6 @@
 import React, { useEffect } from 'react';
 import { StatusBar } from 'expo-status-bar';
-import { StyleSheet, Platform, Alert, View } from 'react-native';
+import { StyleSheet, Platform, Alert, View, Text, TouchableOpacity } from 'react-native';
 import * as ScreenCapture from 'expo-screen-capture';
 import { NavigationContainer } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
@@ -89,6 +89,50 @@ function BottomTabNavigator() {
   );
 }
 
+interface ErrorBoundaryState {
+  hasError: boolean;
+  error: Error | null;
+}
+
+class RootErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  ErrorBoundaryState
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false, error: null };
+  }
+
+  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    return { hasError: true, error };
+  }
+
+  componentDidCatch(error: Error, errorInfo: any) {
+    console.warn('RootErrorBoundary caught error:', error, errorInfo);
+  }
+
+  handleReload = () => {
+    this.setState({ hasError: false, error: null });
+  };
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <SafeAreaView style={styles.errorContainer}>
+          <Text style={styles.errorTitle}>Application Error</Text>
+          <Text style={styles.errorSubtitle}>
+            {this.state.error?.message || 'An unexpected error occurred while loading.'}
+          </Text>
+          <TouchableOpacity style={styles.errorReloadButton} onPress={this.handleReload} activeOpacity={0.8}>
+            <Text style={styles.errorReloadButtonText}>Reload App</Text>
+          </TouchableOpacity>
+        </SafeAreaView>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export default function App() {
   useEffect(() => {
     let subscription: any = null;
@@ -116,32 +160,42 @@ export default function App() {
       };
       window.addEventListener('keyup', handleKeyDown);
       return () => {
-        subscription?.remove();
+        try {
+          if (subscription && typeof subscription.remove === 'function') {
+            subscription.remove();
+          }
+        } catch {}
         window.removeEventListener('keyup', handleKeyDown);
       };
     }
 
     return () => {
-      subscription?.remove();
+      try {
+        if (subscription && typeof subscription.remove === 'function') {
+          subscription.remove();
+        }
+      } catch {}
     };
   }, []);
 
   return (
-    <SafeAreaProvider>
-      <View style={styles.webBackdrop}>
-        <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
-          <StatusBar style="dark" />
-          <NavigationContainer>
-            <Stack.Navigator screenOptions={{ headerShown: false }}>
-              <Stack.Screen name="MainTabs" component={BottomTabNavigator} />
-              <Stack.Screen name="Profile" component={ProfileScreen} />
-              <Stack.Screen name="AdminPortal" component={AdminPortalScreen} />
-              <Stack.Screen name="Documents" component={DocumentScreen} />
-            </Stack.Navigator>
-          </NavigationContainer>
-        </SafeAreaView>
-      </View>
-    </SafeAreaProvider>
+    <RootErrorBoundary>
+      <SafeAreaProvider>
+        <View style={styles.webBackdrop}>
+          <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
+            <StatusBar style="dark" />
+            <NavigationContainer>
+              <Stack.Navigator screenOptions={{ headerShown: false }}>
+                <Stack.Screen name="MainTabs" component={BottomTabNavigator} />
+                <Stack.Screen name="Profile" component={ProfileScreen} />
+                <Stack.Screen name="AdminPortal" component={AdminPortalScreen} />
+                <Stack.Screen name="Documents" component={DocumentScreen} />
+              </Stack.Navigator>
+            </NavigationContainer>
+          </SafeAreaView>
+        </View>
+      </SafeAreaProvider>
+    </RootErrorBoundary>
   );
 }
 
@@ -200,5 +254,36 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  errorContainer: {
+    flex: 1,
+    backgroundColor: '#FFFFFF',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
+  },
+  errorTitle: {
+    fontSize: 20,
+    fontWeight: '800',
+    color: '#0F172A',
+    marginBottom: 8,
+  },
+  errorSubtitle: {
+    fontSize: 14,
+    color: '#64748B',
+    textAlign: 'center',
+    marginBottom: 20,
+    lineHeight: 20,
+  },
+  errorReloadButton: {
+    backgroundColor: '#4F46E5',
+    paddingHorizontal: 24,
+    paddingVertical: 12,
+    borderRadius: 8,
+  },
+  errorReloadButtonText: {
+    color: '#FFFFFF',
+    fontWeight: '700',
+    fontSize: 14,
   },
 });
