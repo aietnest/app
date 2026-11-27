@@ -905,9 +905,13 @@ app.post('/api/vehicle-bookings', (req, res) => {
   res.status(201).json(newBooking);
 });
 
-app.listen(PORT, '0.0.0.0', () => {
-  console.log(`===============================================`);
-  console.log(`🚀 AIETNEST Backend API Server running on port ${PORT}`);
-  console.log(`🔗 REST API URL: http://localhost:${PORT}/api`);
-  console.log(`===============================================`);
-});
+if (require.main === module) {
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`===============================================`);
+    console.log(`🚀 AIETNEST Backend API Server running on port ${PORT}`);
+    console.log(`🔗 REST API URL: http://localhost:${PORT}/api`);
+    console.log(`===============================================`);
+  });
+}
+
+module.exports = { app };

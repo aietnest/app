@@ -70,6 +70,7 @@ import {
   AoStudentPetition,
 } from '../types';
 import { StorageService } from '../services/storage';
+import { api } from '../services/api';
 
 export interface AdminCredential {
   role: AdminRole;
@@ -233,6 +234,7 @@ export const AdminPortalScreen: React.FC<{ navigation: any }> = ({ navigation })
   const [blockedStudents, setBlockedStudents] = useState<any[]>([]);
   const [aoPetitions, setAoPetitions] = useState<AoStudentPetition[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  const [backendStatus, setBackendStatus] = useState<{ online: boolean; url: string } | null>(null);
 
   // Modals
   const [selectedTicket, setSelectedTicket] = useState<GrievanceTicket | null>(null);
@@ -325,6 +327,9 @@ export const AdminPortalScreen: React.FC<{ navigation: any }> = ({ navigation })
 
   useEffect(() => {
     loadAdminData();
+    api.checkHealth().then((status) => {
+      setBackendStatus({ online: status.online, url: status.url });
+    });
   }, [loadAdminData]);
 
   const handleAdminLogout = () => {
@@ -666,29 +671,37 @@ Official signed allotment record has been certified.`
       <View style={styles.container}>
         {/* Gateway Top Navigation Bar */}
         <View style={styles.topBar}>
-          <TouchableOpacity
-            style={styles.backBtn}
-            onPress={() => (navigation.canGoBack() ? navigation.goBack() : navigation.navigate('MainTabs'))}
-            activeOpacity={0.7}
-            hitSlop={ICON_HIT_SLOP}
-          >
-            <ChevronLeft size={18} color="#1E293B" />
-            <Text style={styles.backBtnText}>Student App</Text>
-          </TouchableOpacity>
+          <View style={styles.topBarInner}>
+            <View style={styles.topBarLeft}>
+              <TouchableOpacity
+                style={styles.backBtn}
+                onPress={() => (navigation.canGoBack() ? navigation.goBack() : navigation.navigate('MainTabs'))}
+                activeOpacity={0.7}
+                hitSlop={ICON_HIT_SLOP}
+              >
+                <ChevronLeft size={18} color="#1E293B" />
+                <Text style={styles.backBtnText}>Student App</Text>
+              </TouchableOpacity>
+            </View>
 
-          <View style={styles.gatewayTopTitleWrap}>
-            <Shield size={16} color="#4F46E5" />
-            <Text style={styles.gatewayTopTitleText} numberOfLines={1}>Hostel Admin Desks</Text>
+            <View style={styles.topBarCenter}>
+              <View style={styles.gatewayTopTitleWrap}>
+                <Shield size={16} color="#4F46E5" />
+                <Text style={styles.gatewayTopTitleText} numberOfLines={1}>Hostel Admin Desks</Text>
+              </View>
+            </View>
+
+            <View style={styles.topBarRight}>
+              <TouchableOpacity
+                style={styles.logoutBtn}
+                onPress={handleAdminLogout}
+                activeOpacity={0.7}
+                hitSlop={ICON_HIT_SLOP}
+              >
+                <LogOut size={16} color="#EF4444" />
+              </TouchableOpacity>
+            </View>
           </View>
-
-          <TouchableOpacity
-            style={styles.logoutBtn}
-            onPress={handleAdminLogout}
-            activeOpacity={0.7}
-            hitSlop={ICON_HIT_SLOP}
-          >
-            <LogOut size={16} color="#EF4444" />
-          </TouchableOpacity>
         </View>
 
         {/* Gateway Content: 4 Independent Authority Desks */}
@@ -709,6 +722,34 @@ Official signed allotment record has been certified.`
             <Text style={styles.gatewaySubtitle}>
               Each office maintains an isolated, independent workspace. Select your designated authority below.
             </Text>
+
+            {/* Backend Database Live Connection Status Badge */}
+            <View
+              style={[
+                styles.backendStatusBadge,
+                {
+                  backgroundColor: backendStatus?.online ? '#ECFDF5' : '#FFFBEB',
+                  borderColor: backendStatus?.online ? '#A7F3D0' : '#FDE68A',
+                },
+              ]}
+            >
+              <View
+                style={[
+                  styles.backendStatusDot,
+                  { backgroundColor: backendStatus?.online ? '#10B981' : '#F59E0B' },
+                ]}
+              />
+              <Text
+                style={[
+                  styles.backendStatusText,
+                  { color: backendStatus?.online ? '#065F46' : '#92400E' },
+                ]}
+              >
+                {backendStatus?.online
+                  ? `Backend: Online (${backendStatus.url.replace('/api', '')}) • Syncing to server/data/db.json`
+                  : 'Backend: Offline (Local Storage Mode) • Start server with "npm run server" to connect'}
+              </Text>
+            </View>
           </View>
 
           <View style={styles.gatewayGrid}>
@@ -760,9 +801,23 @@ Official signed allotment record has been certified.`
                     <View style={styles.gatewayKpiPill}>
                       <Text style={styles.gatewayKpiPillText} numberOfLines={1}>{kpiText}</Text>
                     </View>
-                    <View style={[styles.gatewayEnterBtn, { backgroundColor: conf.color }]}>
-                      <Text style={styles.gatewayEnterBtnText}>Sign In</Text>
-                      <ChevronRight size={14} color="#FFFFFF" />
+                    <View style={styles.gatewayFooterActions}>
+                      <TouchableOpacity
+                        style={styles.gatewayDemoBtn}
+                        onPress={(e) => {
+                          e.stopPropagation?.();
+                          setSelectedRole(r);
+                          setAuthenticatedRole(r);
+                        }}
+                        activeOpacity={0.8}
+                      >
+                        <Zap size={12} color="#D97706" />
+                        <Text style={styles.gatewayDemoBtnText}>1-Tap Demo</Text>
+                      </TouchableOpacity>
+                      <View style={[styles.gatewayEnterBtn, { backgroundColor: conf.color }]}>
+                        <Text style={styles.gatewayEnterBtnText}>Sign In</Text>
+                        <ChevronRight size={14} color="#FFFFFF" />
+                      </View>
                     </View>
                   </View>
                 </TouchableOpacity>
@@ -782,34 +837,42 @@ Official signed allotment record has been certified.`
       <View style={styles.container}>
         {/* Auth Top Navigation Bar */}
         <View style={styles.topBar}>
-          <TouchableOpacity
-            style={styles.backBtn}
-            onPress={() => {
-              setSelectedRole(null);
-              setLoginError('');
-            }}
-            activeOpacity={0.7}
-            hitSlop={ICON_HIT_SLOP}
-          >
-            <ChevronLeft size={18} color="#1E293B" />
-            <Text style={styles.backBtnText}>All Desks</Text>
-          </TouchableOpacity>
+          <View style={styles.topBarInner}>
+            <View style={styles.topBarLeft}>
+              <TouchableOpacity
+                style={styles.backBtn}
+                onPress={() => {
+                  setSelectedRole(null);
+                  setLoginError('');
+                }}
+                activeOpacity={0.7}
+                hitSlop={ICON_HIT_SLOP}
+              >
+                <ChevronLeft size={18} color="#1E293B" />
+                <Text style={styles.backBtnText}>All Desks</Text>
+              </TouchableOpacity>
+            </View>
 
-          <View style={styles.gatewayTopTitleWrap}>
-            <Lock size={14} color={conf.color} />
-            <Text style={[styles.gatewayTopTitleText, { color: conf.color }]} numberOfLines={1}>
-              {selectedRole} Desk Auth
-            </Text>
+            <View style={styles.topBarCenter}>
+              <View style={styles.gatewayTopTitleWrap}>
+                <Lock size={14} color={conf.color} />
+                <Text style={[styles.gatewayTopTitleText, { color: conf.color }]} numberOfLines={1}>
+                  {selectedRole} Desk Auth
+                </Text>
+              </View>
+            </View>
+
+            <View style={styles.topBarRight}>
+              <TouchableOpacity
+                style={styles.logoutBtn}
+                onPress={handleAdminLogout}
+                activeOpacity={0.7}
+                hitSlop={ICON_HIT_SLOP}
+              >
+                <LogOut size={16} color="#EF4444" />
+              </TouchableOpacity>
+            </View>
           </View>
-
-          <TouchableOpacity
-            style={styles.logoutBtn}
-            onPress={handleAdminLogout}
-            activeOpacity={0.7}
-            hitSlop={ICON_HIT_SLOP}
-          >
-            <LogOut size={16} color="#EF4444" />
-          </TouchableOpacity>
         </View>
 
         <KeyboardAvoidingView
@@ -916,6 +979,20 @@ Official signed allotment record has been certified.`
                 </Text>
               </TouchableOpacity>
 
+              {/* Instant 1-Tap Demo Button */}
+              <TouchableOpacity
+                style={styles.instantDemoBtn}
+                onPress={() => {
+                  setAuthenticatedRole(selectedRole);
+                }}
+                activeOpacity={0.85}
+              >
+                <Zap size={14} color="#D97706" />
+                <Text style={styles.instantDemoBtnText}>
+                  Instant Demo Unlock (Skip Password)
+                </Text>
+              </TouchableOpacity>
+
               {/* Quick Demo Credentials Autofill for fast testing */}
               <View style={styles.quickFillBox}>
                 <View style={styles.quickFillHeader}>
@@ -952,50 +1029,59 @@ Official signed allotment record has been certified.`
     <View style={styles.container}>
       {/* Top Navigation Bar for Selected Desk */}
       <View style={styles.topBar}>
-        <TouchableOpacity
-          style={styles.backBtn}
-          onPress={() => {
-            setAuthenticatedRole(null);
-            setSelectedRole(null);
-            setLoginEmail('');
-            setLoginPassword('');
-            setLoginError('');
-          }}
-          activeOpacity={0.7}
-          hitSlop={ICON_HIT_SLOP}
-        >
-          <ChevronLeft size={18} color="#1E293B" />
-          <Text style={styles.backBtnText}>{isSmallScreen ? 'Switch' : 'Switch Desk'}</Text>
-        </TouchableOpacity>
+        <View style={styles.topBarInner}>
+          <View style={styles.topBarLeft}>
+            <TouchableOpacity
+              style={styles.backBtn}
+              onPress={() => {
+                setAuthenticatedRole(null);
+                setSelectedRole(null);
+                setLoginEmail('');
+                setLoginPassword('');
+                setLoginError('');
+              }}
+              activeOpacity={0.7}
+              hitSlop={ICON_HIT_SLOP}
+            >
+              <ChevronLeft size={18} color="#1E293B" />
+              <Text style={styles.backBtnText}>{isSmallScreen ? 'Switch' : 'Switch Desk'}</Text>
+            </TouchableOpacity>
+          </View>
 
-        <View style={styles.officerPill}>
-          <View style={[styles.roleBadgeDot, { backgroundColor: currentOfficer.color }]} />
-          <Text style={styles.officerName} numberOfLines={1}>
-            {isSmallScreen ? `${currentOfficer.adminName.split(' ')[0]} (${selectedRole})` : `${currentOfficer.adminName} (${selectedRole})`}
-          </Text>
+          <View style={styles.topBarCenter}>
+            <View style={styles.officerPill}>
+              <View style={[styles.roleBadgeDot, { backgroundColor: currentOfficer.color }]} />
+              <Text style={styles.officerName} numberOfLines={1}>
+                {isSmallScreen ? `${currentOfficer.adminName.split(' ')[0]} (${selectedRole})` : `${currentOfficer.adminName} (${selectedRole})`}
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.topBarRight}>
+            <TouchableOpacity
+              style={styles.logoutBtn}
+              onPress={() => {
+                setAuthenticatedRole(null);
+                setSelectedRole(null);
+                handleAdminLogout();
+              }}
+              activeOpacity={0.7}
+              hitSlop={ICON_HIT_SLOP}
+            >
+              <LogOut size={16} color="#EF4444" />
+            </TouchableOpacity>
+          </View>
         </View>
-
-        <TouchableOpacity
-          style={styles.logoutBtn}
-          onPress={() => {
-            setAuthenticatedRole(null);
-            setSelectedRole(null);
-            handleAdminLogout();
-          }}
-          activeOpacity={0.7}
-          hitSlop={ICON_HIT_SLOP}
-        >
-          <LogOut size={16} color="#EF4444" />
-        </TouchableOpacity>
       </View>
 
       {/* Desk-Specific Non-Interconnected Metrics */}
       <View style={styles.kpiContainer}>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.kpiRow}
-        >
+        <View style={styles.kpiContainerInner}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.kpiRow}
+          >
         {selectedRole === 'Warden' && (
           <>
             <View style={styles.kpiCard}>
@@ -1095,7 +1181,8 @@ Official signed allotment record has been certified.`
             </View>
           </>
         )}
-        </ScrollView>
+          </ScrollView>
+        </View>
       </View>
 
       {/* Main Content Area for Selected Desk */}
@@ -2029,12 +2116,12 @@ Official signed allotment record has been certified.`
                           </View>
                         </View>
 
-                        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, flexShrink: 0 }}>
+                        <View style={{ flexDirection: 'column', alignItems: 'flex-end', gap: 4, flexShrink: 0 }}>
                           <View
                             style={[
                               styles.badge,
                               selectedDossier.campusStatus === 'INSIDE CAMPUS'
-                                ? styles.badgeSuccess
+                               ? styles.badgeSuccess
                                 : styles.badgeDanger,
                             ]}
                           >
@@ -2335,7 +2422,7 @@ Official signed allotment record has been certified.`
                             activeOpacity={0.8}
                           >
                             <Eye size={14} color="#FFFFFF" />
-                            <Text style={styles.actionBtnText}>View All Details & Full Dossier ➔</Text>
+                            <Text style={styles.actionBtnText}>{isSmallScreen ? 'Dossier ➔' : 'View Full Dossier ➔'}</Text>
                           </TouchableOpacity>
                           <TouchableOpacity
                             style={[styles.actionBtn, styles.secondaryBtn]}
@@ -2884,15 +2971,36 @@ const styles = StyleSheet.create({
   },
   // Top Navigation Bar
   topBar: {
+    backgroundColor: '#FFFFFF',
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+    width: '100%',
+  },
+  topBarInner: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 12,
     paddingVertical: 10,
-    backgroundColor: '#FFFFFF',
-    borderBottomWidth: 1,
-    borderBottomColor: '#E2E8F0',
-    gap: 8,
+    width: '100%',
+    maxWidth: 960,
+    alignSelf: 'center',
+  },
+  topBarLeft: {
+    minWidth: 84,
+    alignItems: 'flex-start',
+    justifyContent: 'center',
+  },
+  topBarCenter: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+  },
+  topBarRight: {
+    minWidth: 84,
+    alignItems: 'flex-end',
+    justifyContent: 'center',
   },
   backBtn: {
     flexDirection: 'row',
@@ -2911,22 +3019,21 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 6,
     backgroundColor: '#F1F5F9',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
     borderRadius: 20,
-    flexShrink: 1,
-    minWidth: 0,
+    maxWidth: '100%',
   },
   gatewayTopTitleWrap: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 6,
     backgroundColor: '#EEF2FF',
     paddingHorizontal: 12,
     paddingVertical: 5,
     borderRadius: 20,
-    flexShrink: 1,
-    minWidth: 0,
+    maxWidth: '100%',
   },
   gatewayTopTitleText: {
     fontSize: 13,
@@ -2998,18 +3105,28 @@ const styles = StyleSheet.create({
     backgroundColor: '#F8FAFC',
     borderBottomWidth: 1,
     borderBottomColor: '#E2E8F0',
+    width: '100%',
+  },
+  kpiContainerInner: {
+    width: '100%',
+    maxWidth: 960,
+    alignSelf: 'center',
   },
   kpiRow: {
     flexDirection: 'row',
+    alignItems: 'center',
     paddingHorizontal: 12,
     paddingVertical: 10,
     gap: 8,
+    flexGrow: 1,
   },
   kpiCard: {
-    minWidth: 84,
+    flex: 1,
+    minWidth: 74,
+    maxWidth: 225,
     backgroundColor: '#FFFFFF',
     paddingVertical: 10,
-    paddingHorizontal: 10,
+    paddingHorizontal: 6,
     borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
@@ -3025,6 +3142,7 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontWeight: '800',
     color: '#1E293B',
+    textAlign: 'center',
   },
   kpiLabel: {
     fontSize: 10,
@@ -3051,16 +3169,21 @@ const styles = StyleSheet.create({
 
   // Sub-tabs Strip
   subTabsScrollView: {
-    marginBottom: 2,
+    marginBottom: 4,
   },
   subTabsStrip: {
     flexDirection: 'row',
+    alignItems: 'center',
     backgroundColor: '#E2E8F0',
     borderRadius: 8,
     padding: 3,
     gap: 4,
+    minWidth: '100%',
   },
   subTabItem: {
+    flex: 1,
+    minWidth: 100,
+    minHeight: 36,
     paddingVertical: 7,
     paddingHorizontal: 12,
     alignItems: 'center',
@@ -3079,9 +3202,11 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '600',
     color: '#64748B',
+    textAlign: 'center',
   },
   subTabItemTextActive: {
     color: '#0F172A',
+    fontWeight: '700',
   },
 
   // Cards List & Item Cards
@@ -3098,7 +3223,6 @@ const styles = StyleSheet.create({
   },
   cardHeaderRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
     gap: 8,
@@ -3130,9 +3254,12 @@ const styles = StyleSheet.create({
   // Badges
   badge: {
     paddingHorizontal: 8,
-    paddingVertical: 3,
+    paddingVertical: 4,
     borderRadius: 6,
     flexShrink: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 22,
   },
   badgePending: {
     backgroundColor: '#FEF3C7',
@@ -3147,6 +3274,7 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
     color: '#1E293B',
+    textAlign: 'center',
   },
 
   // Action Buttons inside Cards
@@ -3159,6 +3287,7 @@ const styles = StyleSheet.create({
   actionBtn: {
     flex: 1,
     minWidth: 110,
+    minHeight: 38,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -3232,7 +3361,7 @@ const styles = StyleSheet.create({
     borderColor: '#CBD5E1',
     borderRadius: 8,
     paddingHorizontal: 10,
-    paddingVertical: 8,
+    paddingVertical: 6,
     gap: 8,
   },
   searchInput: {
@@ -3240,14 +3369,17 @@ const styles = StyleSheet.create({
     minWidth: 0,
     fontSize: 13,
     color: '#0F172A',
+    paddingVertical: 4,
     ...ANDROID_INPUT_FIX,
   },
   searchSubmitBtn: {
     backgroundColor: '#4F46E5',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
     borderRadius: 6,
     flexShrink: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   searchSubmitBtnText: {
     color: '#FFFFFF',
@@ -3291,6 +3423,7 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     padding: 8,
     alignItems: 'center',
+    justifyContent: 'center',
     borderWidth: 1,
     borderColor: '#E2E8F0',
   },
@@ -3316,22 +3449,24 @@ const styles = StyleSheet.create({
   },
   detailRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     justifyContent: 'space-between',
-    alignItems: 'flex-start',
+    alignItems: 'center',
+    paddingVertical: 5,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F8FAFC',
     gap: 8,
-    paddingVertical: 2,
   },
   detailLabel: {
     fontSize: 12,
     color: '#64748B',
+    fontWeight: '500',
   },
   detailValue: {
     fontSize: 12,
     fontWeight: '600',
     color: '#1E293B',
-    flexShrink: 1,
     textAlign: 'right',
+    flex: 1,
   },
   movementItem: {
     paddingVertical: 6,
@@ -3343,12 +3478,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 6,
     flexWrap: 'wrap',
+    alignItems: 'center',
   },
   smallPill: {
     paddingHorizontal: 10,
-    paddingVertical: 5,
+    paddingVertical: 6,
     borderRadius: 14,
     backgroundColor: '#E2E8F0',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   smallPillActive: {
     backgroundColor: '#1E293B',
@@ -3411,6 +3549,7 @@ const styles = StyleSheet.create({
   // Pass Form in AO
   passTypeToggle: {
     flexDirection: 'row',
+    alignItems: 'center',
     backgroundColor: '#E2E8F0',
     borderRadius: 8,
     padding: 3,
@@ -3419,8 +3558,10 @@ const styles = StyleSheet.create({
   passTypeBtn: {
     flex: 1,
     alignItems: 'center',
+    justifyContent: 'center',
     paddingVertical: 8,
     borderRadius: 6,
+    minHeight: 36,
   },
   passTypeBtnActive: {
     backgroundColor: '#FFFFFF',
@@ -3604,6 +3745,30 @@ const styles = StyleSheet.create({
     marginTop: 4,
     lineHeight: 18,
   },
+  backendStatusBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    borderWidth: 1,
+    alignSelf: 'flex-start',
+    maxWidth: '100%',
+  },
+  backendStatusDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    flexShrink: 0,
+  },
+  backendStatusText: {
+    fontSize: 11,
+    fontWeight: '700',
+    lineHeight: 15,
+    flexShrink: 1,
+  },
   gatewayGrid: {
     gap: 14,
   },
@@ -3643,11 +3808,14 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '800',
     color: '#0F172A',
+    flex: 1,
+    minWidth: 0,
   },
   gatewayRolePill: {
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: 12,
+    flexShrink: 0,
   },
   gatewayRolePillText: {
     fontSize: 11,
@@ -3671,34 +3839,61 @@ const styles = StyleSheet.create({
     lineHeight: 17,
   },
   gatewayCardFooter: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginTop: 14,
+    flexDirection: 'column',
+    marginTop: 12,
     paddingTop: 12,
     borderTopWidth: 1,
     borderTopColor: '#F1F5F9',
+    gap: 10,
   },
   gatewayKpiPill: {
-    flex: 1,
+    width: '100%',
     backgroundColor: '#F8FAFC',
-    paddingHorizontal: 8,
-    paddingVertical: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
     borderRadius: 6,
-    marginRight: 8,
+    justifyContent: 'center',
   },
   gatewayKpiPillText: {
     fontSize: 11,
     fontWeight: '600',
     color: '#475569',
   },
-  gatewayEnterBtn: {
+  gatewayFooterActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    gap: 8,
+    width: '100%',
+  },
+  gatewayDemoBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
     paddingHorizontal: 12,
-    paddingVertical: 7,
+    paddingVertical: 8,
     borderRadius: 8,
+    backgroundColor: '#FEF3C7',
+    borderWidth: 1,
+    borderColor: '#FCD34D',
+    minHeight: 36,
+  },
+  gatewayDemoBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#B45309',
+  },
+  gatewayEnterBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 8,
+    minHeight: 36,
   },
   gatewayEnterBtnText: {
     fontSize: 12,
@@ -3723,7 +3918,6 @@ const styles = StyleSheet.create({
   },
   perfHeroHeader: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 12,
   },
@@ -3792,6 +3986,7 @@ const styles = StyleSheet.create({
   },
   perfStatGrid: {
     flexDirection: 'row',
+    alignItems: 'flex-start',
     marginTop: 14,
     paddingTop: 12,
     borderTopWidth: 1,
@@ -3800,11 +3995,14 @@ const styles = StyleSheet.create({
   perfStatItem: {
     flex: 1,
     alignItems: 'center',
+    justifyContent: 'flex-start',
+    paddingHorizontal: 2,
   },
   perfStatVal: {
     fontSize: 16,
     fontWeight: '800',
     color: '#0F172A',
+    textAlign: 'center',
   },
   perfStatLbl: {
     fontSize: 10,
@@ -3814,23 +4012,24 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   perfMetricList: {
-    gap: 12,
+    gap: 8,
     marginTop: 8,
   },
   perfMetricRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    gap: 6,
-    paddingVertical: 4,
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingVertical: 6,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F8FAFC',
   },
   perfMetricLeft: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
     flex: 1,
-    minWidth: 150,
+    minWidth: 0,
   },
   perfMetricTitle: {
     fontSize: 13,
@@ -3843,6 +4042,8 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     color: '#0F172A',
+    textAlign: 'right',
+    flexShrink: 0,
   },
 
   // ========================================================
@@ -3994,6 +4195,24 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '700',
     color: '#FFFFFF',
+    textAlign: 'center',
+  },
+  instantDemoBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    borderRadius: 10,
+    paddingVertical: 11,
+    marginTop: 8,
+    backgroundColor: '#FEF3C7',
+    borderWidth: 1,
+    borderColor: '#FCD34D',
+  },
+  instantDemoBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#B45309',
     textAlign: 'center',
   },
   quickFillBox: {

@@ -116,6 +116,17 @@
   ],
   "grievances": [
     {
+      "id": "GRV-396",
+      "usn": "1RV22CS089",
+      "roomNumber": "B-304",
+      "category": "Electricity",
+      "description": "Regulator knob stuck at speed 5 in room B-304",
+      "urgency": "Medium",
+      "status": "Submitted",
+      "createdAt": "2026-11-27 05:24",
+      "adminRemark": "Ticket lodged with live photo verification. Dispatched to maintenance."
+    },
+    {
       "id": "GRV-201",
       "usn": "1RV22CS089",
       "roomNumber": "B-304",
@@ -139,6 +150,17 @@
     }
   ],
   "messRatings": [
+    {
+      "id": "MESS-1795757044182",
+      "usn": "1RV22CS089",
+      "studentName": "Aditya Sharma",
+      "roomNumber": "B-304",
+      "mealType": "Lunch",
+      "rating": 5,
+      "feedback": "Food was delicious today!",
+      "date": "2026-11-27",
+      "createdAt": "2026-11-27 05:24"
+    },
     {
       "id": "MESS-1790742959436",
       "usn": "1RV22CS089",
@@ -433,6 +455,24 @@
     }
   ],
   "healthLogs": [
+    {
+      "id": "HLOG-4198",
+      "usn": "1RV22CS089",
+      "studentName": "Aditya Sharma",
+      "roomNumber": "B-304",
+      "hostelBlock": "Cauvery Block B-3",
+      "date": "2026-11-27",
+      "status": "Discharged / Recovered",
+      "location": "Hostel Health Room / Sick Bay",
+      "symptomsOrDiagnosis": "Mild headache & cold",
+      "doctorName": "Dr. Preethi Rao",
+      "prescribedMedicines": "Paracetamol 500mg",
+      "guardianIntimated": false,
+      "checkInTime": "2026-11-27 05:24",
+      "recordedByWarden": "Hostel Warden",
+      "remarks": "Resting in health room. • Discharge Note: Recovered fully.",
+      "checkOutTime": "11:00 AM"
+    },
     {
       "id": "HLOG-001",
       "usn": "1RV22CS089",

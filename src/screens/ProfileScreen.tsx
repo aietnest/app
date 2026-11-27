@@ -529,6 +529,23 @@ export const ProfileScreen: React.FC<{ navigation: any }> = ({ navigation }) => 
             </View>
             <ChevronRight size={16} color={colors.textSecondary} />
           </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.portalShortcutBtn, { marginTop: 10 }]}
+            onPress={() => navigation.navigate('AdminPortal')}
+            activeOpacity={0.85}
+          >
+            <View style={styles.portalShortcutLeft}>
+              <View style={[styles.portalShortcutIcon, { backgroundColor: '#EEF2FF' }]}>
+                <Shield size={18} color="#4F46E5" />
+              </View>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={styles.portalShortcutTitle}>Admin & Warden Desks (Testing Portal)</Text>
+                <Text style={styles.portalShortcutSub}>Warden, SWO, HOD & AO management dashboards for leave approvals and operations</Text>
+              </View>
+            </View>
+            <ChevronRight size={16} color={colors.textSecondary} />
+          </TouchableOpacity>
         </View>
 
         {/* Footer Brand */}

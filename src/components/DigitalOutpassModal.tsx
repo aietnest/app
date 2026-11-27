@@ -18,7 +18,6 @@ import {
   Lock,
   ArrowRight,
 } from 'lucide-react-native';
-import { usePreventScreenCapture } from 'expo-screen-capture';
 import { colors } from '../theme/colors';
 import { ICON_HIT_SLOP } from '../theme/layout';
 import { OutingApplication, LeaveApplication, UserProfile } from '../types';
@@ -44,8 +43,7 @@ export const DigitalOutpassModal: React.FC<DigitalOutpassModalProps> = ({
   onGateExit,
   onGateReturn,
 }) => {
-  // Prevent screenshot and screen recording for this digital gate pass
-  usePreventScreenCapture();
+  // Screenshot protection is initialized globally in App.tsx for native platforms.
 
   const [userProfile, setUserProfile] = useState<UserProfile | null>(profile || null);
 

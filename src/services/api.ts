@@ -1,9 +1,36 @@
-import { Platform } from 'react-native';
+import { Platform, NativeModules } from 'react-native';
 
-// Default backend API URL. Uses localhost for web/desktop, 10.0.2.2 for Android emulator
-const DEFAULT_HOST = Platform.OS === 'android' ? 'http://10.0.2.2:5000/api' : 'http://localhost:5000/api';
+const getDevServerHost = (): string => {
+  // If explicitly overridden via environment variable
+  if (process.env.EXPO_PUBLIC_API_URL) {
+    return process.env.EXPO_PUBLIC_API_URL;
+  }
 
-export const API_BASE_URL = DEFAULT_HOST;
+  // Web browser environment
+  if (Platform.OS === 'web' && typeof window !== 'undefined' && window.location) {
+    const hostname = window.location.hostname || 'localhost';
+    return `http://${hostname}:5000/api`;
+  }
+
+  // Real mobile device or simulator via Metro bundle script URL
+  try {
+    const scriptURL = NativeModules.SourceCode?.scriptURL;
+    if (scriptURL) {
+      const address = scriptURL.split('://')[1]?.split('/')[0];
+      const host = address?.split(':')[0];
+      if (host && host !== '127.0.0.1' && host !== 'localhost') {
+        return `http://${host}:5000/api`;
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  // Fallback: Android emulator uses 10.0.2.2, iOS simulator uses localhost
+  return Platform.OS === 'android' ? 'http://10.0.2.2:5000/api' : 'http://localhost:5000/api';
+};
+
+export const API_BASE_URL = getDevServerHost();
 
 class ApiClient {
   private baseUrl: string = API_BASE_URL;
@@ -16,10 +43,22 @@ class ApiClient {
     return this.baseUrl;
   }
 
+  async checkHealth(): Promise<{ online: boolean; url: string; timestamp?: string }> {
+    try {
+      const res = await this.request<{ status: string; timestamp: string }>('/health');
+      if (res && res.status === 'online') {
+        return { online: true, url: this.baseUrl, timestamp: res.timestamp };
+      }
+      return { online: false, url: this.baseUrl };
+    } catch {
+      return { online: false, url: this.baseUrl };
+    }
+  }
+
   private async request<T>(endpoint: string, options: RequestInit = {}): Promise<T | null> {
     try {
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 2000); // 2 second timeout for snappy response
+      const timeoutId = setTimeout(() => controller.abort(), 3500); // 3.5s timeout for reliable response
 
       const response = await fetch(`${this.baseUrl}${endpoint}`, {
         ...options,

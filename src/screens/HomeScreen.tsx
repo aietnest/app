@@ -67,7 +67,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
 
   const { width } = useWindowDimensions();
   const isDesktop = width >= 860;
-  const isSmallScreen = width < 380;
+  const isSmallScreen = width < 480;
 
   const loadData = useCallback(async () => {
     try {

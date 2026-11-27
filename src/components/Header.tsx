@@ -9,7 +9,7 @@ import {
   Vibration,
   Platform,
 } from 'react-native';
-import { Bell } from 'lucide-react-native';
+import { Bell, Shield } from 'lucide-react-native';
 import { colors } from '../theme/colors';
 import { ICON_HIT_SLOP } from '../theme/layout';
 import { UserProfile } from '../types';
@@ -32,7 +32,7 @@ export const Header: React.FC<HeaderProps> = ({
   unreadNotificationCount,
 }) => {
   const { width } = useWindowDimensions();
-  const isSmallScreen = width < 380;
+  const isSmallScreen = width < 420;
 
   const handleAdminLongPress = () => {
     const handler = onAdminLongPress || onAdminPress;
@@ -76,6 +76,20 @@ export const Header: React.FC<HeaderProps> = ({
         </TouchableOpacity>
 
         <View style={styles.rightActions}>
+          {onAdminPress && (
+            <TouchableOpacity
+              style={[styles.adminButton, isSmallScreen && styles.adminButtonSmall]}
+              onPress={onAdminPress}
+              activeOpacity={0.8}
+              hitSlop={ICON_HIT_SLOP}
+              accessibilityRole="button"
+              accessibilityLabel="Admin Portal"
+            >
+              <Shield size={isSmallScreen ? 16 : 14} color="#4F46E5" />
+              {!isSmallScreen && <Text style={styles.adminButtonText}>Admin</Text>}
+            </TouchableOpacity>
+          )}
+
           <TouchableOpacity
             style={styles.bellButton}
             onPress={onNotificationsPress}
@@ -242,5 +256,26 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     lineHeight: 11,
     textAlign: 'center',
+  },
+  adminButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    height: 38,
+    paddingHorizontal: 10,
+    borderRadius: 19,
+    backgroundColor: '#EEF2FF',
+    borderWidth: 1,
+    borderColor: '#C7D2FE',
+    justifyContent: 'center',
+  },
+  adminButtonSmall: {
+    width: 38,
+    paddingHorizontal: 0,
+  },
+  adminButtonText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#4F46E5',
   },
 });

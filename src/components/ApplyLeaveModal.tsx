@@ -25,11 +25,15 @@ import {
   QrCode,
   Sparkles,
   Clock,
+  GraduationCap,
+  TrendingDown,
+  AlertCircle,
 } from 'lucide-react-native';
 import { colors } from '../theme/colors';
 import { ANDROID_INPUT_FIX, ICON_HIT_SLOP } from '../theme/layout';
 import { BottomSheetWrapper } from './BottomSheetWrapper';
-import { LeaveApplication } from '../types';
+import { LeaveApplication, SemesterRecord } from '../types';
+import { StorageService } from '../services/storage';
 import { getLeaveEscalationInfo } from '../utils/escalation';
 import { checkHolidayOverlap } from '../utils/holidays';
 import {
@@ -115,12 +119,155 @@ export const ApplyLeaveModal: React.FC<ApplyLeaveModalProps> = ({
     isGovtHoliday,
   });
 
+  // Academic Attendance Data for Shortage Forecasting
+  const [academics, setAcademics] = useState<SemesterRecord[]>([]);
+  const [profileSem, setProfileSem] = useState<number>(5);
+
+  React.useEffect(() => {
+    if (visible) {
+      StorageService.getAcademics()
+        .then((records) => {
+          if (records && records.length > 0) setAcademics(records);
+        })
+        .catch(() => {});
+      StorageService.getProfile()
+        .then((p) => {
+          if (p?.currentSemester) setProfileSem(p.currentSemester);
+        })
+        .catch(() => {});
+    }
+  }, [visible]);
+
   // Keep totalDays in sync with sessionCalc calendar days
   React.useEffect(() => {
     if (sessionCalc.totalCalendarDays > 0) {
       setTotalDays(String(sessionCalc.totalCalendarDays));
     }
   }, [startDate, startSession, endDate, returnSession, sessionCalc.totalCalendarDays]);
+
+  // Real-time Academic Attendance & Shortage Forecast Calculation
+  const attendanceForecast = React.useMemo(() => {
+    const currentSem =
+      academics.find((s) => s.semester === profileSem) || academics[4] || academics[0];
+    const currentOverall = currentSem?.overallAttendance ?? 87.2;
+
+    const subjects = currentSem?.subjects || [];
+    const totalAttended =
+      subjects.reduce((sum, s) => sum + (s.classesAttended || 0), 0) || 231;
+    const totalConducted =
+      subjects.reduce((sum, s) => sum + (s.totalClasses || 0), 0) || 262;
+
+    // Count actual academic days missed (excluding Sundays and holidays)
+    let academicDaysMissed = 0;
+    try {
+      const startParts = startDate.split('-');
+      const endParts = endDate.split('-');
+      const startObj = new Date(
+        parseInt(startParts[0], 10),
+        parseInt(startParts[1], 10) - 1,
+        parseInt(startParts[2], 10)
+      );
+      const endObj = new Date(
+        parseInt(endParts[0], 10),
+        parseInt(endParts[1], 10) - 1,
+        parseInt(endParts[2], 10)
+      );
+
+      const curr = new Date(startObj);
+      while (curr <= endObj) {
+        const dayOfWeek = curr.getDay(); // 0 is Sun
+        const pad = (n: number) => (n < 10 ? `0${n}` : `${n}`);
+        const dayStr = `${curr.getFullYear()}-${pad(curr.getMonth() + 1)}-${pad(curr.getDate())}`;
+        const isDayHoliday = isGovtHoliday || checkHolidayOverlap(dayStr, dayStr).isHoliday;
+
+        if (dayOfWeek !== 0 && !isDayHoliday) {
+          // Sunday or declared holiday has 0 academic classes
+          const isDepartureDay = dayStr === startDate;
+          const isReturnDay = dayStr === endDate;
+
+          if (isDepartureDay && startSession === 'Evening') {
+            // Student attended daytime classes before evening departure
+          } else if (isReturnDay && returnSession === 'Morning') {
+            // Student returned before morning classes commence
+          } else {
+            academicDaysMissed++;
+          }
+        }
+        curr.setDate(curr.getDate() + 1);
+      }
+    } catch {
+      academicDaysMissed = sessionCalc.countedDays || 1;
+    }
+
+    const classesPerDay = 6;
+    const missedClasses = academicDaysMissed * classesPerDay;
+    const projectedConducted = totalConducted + missedClasses;
+    const projectedAttendance =
+      Math.round((totalAttended / (projectedConducted || 1)) * 1000) / 10;
+    const attendanceDrop = Math.max(
+      0,
+      Math.round((currentOverall - projectedAttendance) * 10) / 10
+    );
+    const margin = Math.round((projectedAttendance - 75.0) * 10) / 10;
+    const isShortage = projectedAttendance < 75.0;
+    const isBorderline = !isShortage && projectedAttendance < 78.0;
+
+    // Remaining classes buffer before hitting 75% shortage
+    const remainingBufferClasses = Math.max(
+      0,
+      Math.floor((totalAttended - 0.75 * projectedConducted) / 0.75)
+    );
+
+    // Deficit classes if in shortage
+    const shortageDeficitClasses = isShortage
+      ? Math.ceil(0.75 * projectedConducted - totalAttended)
+      : 0;
+
+    // Subjects at risk of dropping below 75%
+    const subjectsAtRisk = subjects
+      .filter((s) => {
+        const projSubjAtt =
+          Math.round(
+            ((s.classesAttended || 0) /
+              ((s.totalClasses || 0) + academicDaysMissed || 1)) *
+              1000
+          ) / 10;
+        return projSubjAtt < 75.0;
+      })
+      .map((s) => ({
+        name: s.name,
+        code: s.code,
+        projected:
+          Math.round(
+            ((s.classesAttended || 0) /
+              ((s.totalClasses || 0) + academicDaysMissed || 1)) *
+              1000
+          ) / 10,
+      }));
+
+    return {
+      currentOverall,
+      academicDaysMissed,
+      missedClasses,
+      projectedAttendance,
+      attendanceDrop,
+      margin,
+      isShortage,
+      isBorderline,
+      remainingBufferClasses,
+      shortageDeficitClasses,
+      subjectsAtRisk,
+    };
+  }, [
+    academics,
+    profileSem,
+    startDate,
+    endDate,
+    startSession,
+    returnSession,
+    isGovtHoliday,
+    sessionCalc.countedDays,
+  ]);
 
 
   const handlePickDocument = async () => {
@@ -178,56 +325,77 @@ export const ApplyLeaveModal: React.FC<ApplyLeaveModalProps> = ({
       return;
     }
 
-    try {
-      setIsSubmitting(true);
-      await onApplyLeave({
-        leaveType,
-        startDate,
-        endDate,
-        totalDays: days,
-        startSession,
-        returnSession,
-        reason: reason.trim(),
-        medicalDocumentUri: medicalDocUri || undefined,
-        medicalDocumentName: medicalDocName || undefined,
-        isGovtHoliday,
-        holidayName: isGovtHoliday ? holidayName : undefined,
-      });
-      setIsSubmitting(false);
+    const executeLeaveSubmission = async () => {
+      try {
+        setIsSubmitting(true);
+        await onApplyLeave({
+          leaveType,
+          startDate,
+          endDate,
+          totalDays: days,
+          startSession,
+          returnSession,
+          reason: reason.trim(),
+          medicalDocumentUri: medicalDocUri || undefined,
+          medicalDocumentName: medicalDocName || undefined,
+          isGovtHoliday,
+          holidayName: isGovtHoliday ? holidayName : undefined,
+        });
+        setIsSubmitting(false);
 
-      if (sessionCalc.isWeekendExempt) {
-        Alert.alert(
-          '🏖️ Weekend Exemption Leave Queued',
-          'Saturday PM to Monday AM leave applied (0 Days charged to quota). This leave requires explicit sanction by the Administrative Officer (AO).'
-        );
-      } else if (cutoff.isMissed) {
-        Alert.alert(
-          '⚠️ Late Application Submitted',
-          `You missed the 2-day prior 5:00 PM cutoff for ${startDate}.\nYour application is queued. If urgent gate departure is required, please request the Administrative Officer (AO) to issue an AO Duplicate Coupon.`
-        );
-      } else if (isGovtHoliday) {
-        Alert.alert(
-          '⚡ Govt Holiday Pass Generated!',
-          `Your pass for "${holidayName}" has been directly generated! This leave is NOT considered against your personal quota (0 Days charged).`
-        );
-      } else if (isGoingHome) {
-        Alert.alert(
-          '🎉 Going Home Outpass Generated!',
-          'Your Home Visit application has been automatically approved and an official Gate Pass Token has been generated immediately.'
-        );
-      } else {
-        Alert.alert(
-          'Leave Application Submitted',
-          `Your request has been queued for ${escalation.requiredApprover} approval.`
-        );
+        if (sessionCalc.isWeekendExempt) {
+          Alert.alert(
+            '🏖️ Weekend Exemption Leave Queued',
+            'Saturday PM to Monday AM leave applied (0 Days charged to quota). This leave requires explicit sanction by the Administrative Officer (AO).'
+          );
+        } else if (cutoff.isMissed) {
+          Alert.alert(
+            '⚠️ Late Application Submitted',
+            `You missed the 2-day prior 5:00 PM cutoff for ${startDate}.\nYour application is queued. If urgent gate departure is required, please request the Administrative Officer (AO) to issue an AO Duplicate Coupon.`
+          );
+        } else if (isGovtHoliday) {
+          Alert.alert(
+            '⚡ Govt Holiday Pass Generated!',
+            `Your pass for "${holidayName}" has been directly generated! This leave is NOT considered against your personal quota (0 Days charged).`
+          );
+        } else if (isGoingHome) {
+          Alert.alert(
+            '🎉 Going Home Outpass Generated!',
+            'Your Home Visit application has been automatically approved and an official Gate Pass Token has been generated immediately.'
+          );
+        } else {
+          Alert.alert(
+            'Leave Application Submitted',
+            `Your request has been queued for ${escalation.requiredApprover} approval.`
+          );
+        }
+
+        onClose();
+        onSubmitSuccess();
+      } catch (e) {
+        setIsSubmitting(false);
+        Alert.alert('Submission Error', 'Could not submit leave application.');
       }
+    };
 
-      onClose();
-      onSubmitSuccess();
-    } catch (e) {
-      setIsSubmitting(false);
-      Alert.alert('Submission Error', 'Could not submit leave application.');
+    // ATTENDANCE SHORTAGE CONFIRMATION GATE
+    if (attendanceForecast.isShortage) {
+      Alert.alert(
+        '⚠️ Attendance Shortage Warning (< 75%)',
+        `Taking this leave will drop your overall attendance to ${attendanceForecast.projectedAttendance}% (${Math.abs(attendanceForecast.margin).toFixed(1)}% below the mandatory 75% VTU threshold).\n\nYou will incur an attendance shortage of ~${attendanceForecast.shortageDeficitClasses} classes and will be reported on the HOD Defaulters List.\n\nDo you still wish to submit this leave application?`,
+        [
+          { text: 'Cancel & Adjust Dates', style: 'cancel' },
+          {
+            text: 'Submit Anyway',
+            style: 'destructive',
+            onPress: () => executeLeaveSubmission(),
+          },
+        ]
+      );
+      return;
     }
+
+    await executeLeaveSubmission();
   };
 
   const { width } = useWindowDimensions();
@@ -568,6 +736,171 @@ export const ApplyLeaveModal: React.FC<ApplyLeaveModalProps> = ({
                 </Text>
               </TouchableOpacity>
             )}
+
+            {/* ATTENDANCE & SHORTAGE IMPACT FORECAST CARD */}
+            <View
+              style={[
+                styles.attForecastCard,
+                attendanceForecast.isShortage
+                  ? styles.attForecastCardShortage
+                  : attendanceForecast.isBorderline
+                  ? styles.attForecastCardBorderline
+                  : styles.attForecastCardSafe,
+              ]}
+            >
+              <View style={styles.attForecastHeader}>
+                <View style={styles.attForecastTitleRow}>
+                  <GraduationCap
+                    size={18}
+                    color={
+                      attendanceForecast.isShortage
+                        ? '#DC2626'
+                        : attendanceForecast.isBorderline
+                        ? '#D97706'
+                        : '#059669'
+                    }
+                  />
+                  <Text style={styles.attForecastTitle}>Attendance & Shortage Forecast</Text>
+                </View>
+                <View
+                  style={[
+                    styles.attStatusPill,
+                    {
+                      backgroundColor: attendanceForecast.isShortage
+                        ? '#FEE2E2'
+                        : attendanceForecast.isBorderline
+                        ? '#FEF3C7'
+                        : '#DCFCE7',
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.attStatusPillText,
+                      {
+                        color: attendanceForecast.isShortage
+                          ? '#991B1B'
+                          : attendanceForecast.isBorderline
+                          ? '#92400E'
+                          : '#166534',
+                      },
+                    ]}
+                  >
+                    {attendanceForecast.isShortage
+                      ? '⚠️ Shortage Risk (<75%)'
+                      : attendanceForecast.isBorderline
+                      ? '⚡ Caution (75-78%)'
+                      : '✓ Safe & Eligible'}
+                  </Text>
+                </View>
+              </View>
+
+              {/* 3-Column Metrics Row */}
+              <View style={styles.attMetricsRow}>
+                <View style={styles.attMetricItem}>
+                  <Text style={styles.attMetricLabel}>Current</Text>
+                  <Text style={styles.attMetricValCurrent}>{attendanceForecast.currentOverall}%</Text>
+                  <Text style={styles.attMetricSub}>Sem {profileSem}</Text>
+                </View>
+
+                <View style={styles.attMetricDivider} />
+
+                <View style={styles.attMetricItem}>
+                  <Text style={styles.attMetricLabel}>Classes Missed</Text>
+                  <Text
+                    style={[
+                      styles.attMetricValMissed,
+                      attendanceForecast.missedClasses > 0 && { color: '#DC2626' },
+                    ]}
+                  >
+                    {attendanceForecast.missedClasses} Classes
+                  </Text>
+                  <Text style={styles.attMetricSub}>
+                    {attendanceForecast.academicDaysMissed} Working Days
+                  </Text>
+                </View>
+
+                <View style={styles.attMetricDivider} />
+
+                <View style={styles.attMetricItem}>
+                  <Text style={styles.attMetricLabel}>After Leave</Text>
+                  <Text
+                    style={[
+                      styles.attMetricValProjected,
+                      {
+                        color: attendanceForecast.isShortage
+                          ? '#DC2626'
+                          : attendanceForecast.isBorderline
+                          ? '#D97706'
+                          : '#059669',
+                      },
+                    ]}
+                  >
+                    {attendanceForecast.projectedAttendance}%
+                  </Text>
+                  <Text style={styles.attMetricSub}>
+                    {attendanceForecast.attendanceDrop > 0
+                      ? `-${attendanceForecast.attendanceDrop}% drop`
+                      : 'No drop'}
+                  </Text>
+                </View>
+              </View>
+
+              {/* Shortage Explanation Banner */}
+              <View
+                style={[
+                  styles.attShortageExplanationBox,
+                  {
+                    backgroundColor: attendanceForecast.isShortage
+                      ? '#FEF2F2'
+                      : attendanceForecast.isBorderline
+                      ? '#FFFBEB'
+                      : '#F0FDF4',
+                  },
+                ]}
+              >
+                {attendanceForecast.isShortage ? (
+                  <View>
+                    <Text style={styles.attShortageAlertTitle}>
+                      🚨 ATTENDANCE DEFICIT: {Math.abs(attendanceForecast.margin).toFixed(1)}% Below VTU 75% Cutoff
+                    </Text>
+                    <Text style={styles.attShortageAlertText}>
+                      Taking this leave will push you into an <Text style={{ fontWeight: '800' }}>attendance shortage of ~{attendanceForecast.shortageDeficitClasses} classes</Text>. You will be reported as an Attendance Defaulter to the HOD Desk and disqualified from VTU semester examinations unless compensated with approved make-up classes.
+                    </Text>
+                    {attendanceForecast.subjectsAtRisk.length > 0 && (
+                      <View style={styles.attRiskSubjectsList}>
+                        <Text style={styles.attRiskSubjectHeading}>Subjects dropping into shortage:</Text>
+                        {attendanceForecast.subjectsAtRisk.map((sub) => (
+                          <Text key={sub.code} style={styles.attRiskSubjectItem}>
+                            • {sub.code} ({sub.name}): drops to <Text style={{ fontWeight: '800' }}>{sub.projected}%</Text>
+                          </Text>
+                        ))}
+                      </View>
+                    )}
+                  </View>
+                ) : attendanceForecast.isBorderline ? (
+                  <View>
+                    <Text style={[styles.attShortageAlertTitle, { color: '#B45309' }]}>
+                      ⚠️ Borderline Buffer: Only +{attendanceForecast.margin.toFixed(1)}% above 75%
+                    </Text>
+                    <Text style={[styles.attShortageAlertText, { color: '#92400E' }]}>
+                      Your projected attendance will be {attendanceForecast.projectedAttendance}%. You are very close to the 75% VTU threshold. You can only miss approximately {attendanceForecast.remainingBufferClasses} more class hour(s) this semester before facing a shortage alert.
+                    </Text>
+                  </View>
+                ) : (
+                  <View>
+                    <Text style={[styles.attShortageAlertTitle, { color: '#15803D' }]}>
+                      ✓ Eligible Standing: +{attendanceForecast.margin.toFixed(1)}% above VTU cutoff
+                    </Text>
+                    <Text style={[styles.attShortageAlertText, { color: '#166534' }]}>
+                      {attendanceForecast.missedClasses === 0
+                        ? 'No academic classes are missed during this leave (Govt holiday / weekend exemption). Your attendance remains unaffected.'
+                        : `Your attendance will be ${attendanceForecast.projectedAttendance}%, safely above the 75% VTU threshold. You still have a buffer of ~${attendanceForecast.remainingBufferClasses} classes before shortage.`}
+                    </Text>
+                  </View>
+                )}
+              </View>
+            </View>
 
             {/* Reason */}
             <Text style={styles.fieldLabel}>Reason for Leave</Text>
@@ -1312,6 +1645,147 @@ const styles = StyleSheet.create({
     color: '#6366F1',
     fontStyle: 'italic',
     flexShrink: 1,
+  },
+
+  // Attendance & Shortage Forecast Card Styles
+  attForecastCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 12,
+    padding: 14,
+    marginBottom: 16,
+    borderWidth: 1.5,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 6,
+    elevation: 2,
+  },
+  attForecastCardSafe: {
+    borderColor: '#A7F3D0',
+    backgroundColor: '#F0FDF4',
+  },
+  attForecastCardBorderline: {
+    borderColor: '#FDE68A',
+    backgroundColor: '#FFFBEB',
+  },
+  attForecastCardShortage: {
+    borderColor: '#FECACA',
+    backgroundColor: '#FEF2F2',
+  },
+  attForecastHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 12,
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  attForecastTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  attForecastTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  attStatusPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  attStatusPillText: {
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  attMetricsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 8,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    marginBottom: 10,
+  },
+  attMetricItem: {
+    flex: 1,
+    minWidth: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 2,
+  },
+  attMetricDivider: {
+    width: 1,
+    height: 32,
+    backgroundColor: '#E2E8F0',
+  },
+  attMetricLabel: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: '#64748B',
+    marginBottom: 2,
+    textAlign: 'center',
+  },
+  attMetricValCurrent: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#1E293B',
+    textAlign: 'center',
+  },
+  attMetricValMissed: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#475569',
+    textAlign: 'center',
+  },
+  attMetricValProjected: {
+    fontSize: 15,
+    fontWeight: '900',
+    textAlign: 'center',
+  },
+  attMetricSub: {
+    fontSize: 9,
+    fontWeight: '600',
+    color: '#94A3B8',
+    marginTop: 2,
+    textAlign: 'center',
+  },
+  attShortageExplanationBox: {
+    borderRadius: 8,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(0,0,0,0.06)',
+  },
+  attShortageAlertTitle: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#991B1B',
+    marginBottom: 4,
+  },
+  attShortageAlertText: {
+    fontSize: 11,
+    lineHeight: 16,
+    color: '#7F1D1D',
+  },
+  attRiskSubjectsList: {
+    marginTop: 8,
+    paddingTop: 6,
+    borderTopWidth: 1,
+    borderTopColor: '#FCA5A5',
+  },
+  attRiskSubjectHeading: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#991B1B',
+    marginBottom: 2,
+  },
+  attRiskSubjectItem: {
+    fontSize: 10,
+    color: '#7F1D1D',
+    lineHeight: 14,
   },
 });
 
