@@ -145,7 +145,7 @@ export const LeaveScreen: React.FC<{ navigation: any; route?: any }> = ({ naviga
       <Header
         profile={profile}
         onProfilePress={() => navigation.navigate('Profile')}
-        onAdminPress={() => navigation.navigate('AdminPortal')}
+        onAdminLongPress={() => navigation.navigate('AdminPortal')}
         onNotificationsPress={() => setIsNotifModalVisible(true)}
         unreadNotificationCount={notifications.filter((n) => !n.read).length}
       />

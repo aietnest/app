@@ -71,21 +71,30 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
 
   const loadData = useCallback(async () => {
     try {
-      const userProfile = await StorageService.getProfile();
-      const academicRecords = await StorageService.getAcademics();
-      const leaves = await StorageService.getMyLeaves();
-      const studentOutings = await StorageService.getMyOutings();
-      const active = await StorageService.getActiveOuting();
-      const notifs = await StorageService.getNotifications(userProfile.usn);
-      const vStats = await StorageService.getVehicleStats();
+      const userProfile = await StorageService.getProfile().catch(() => null);
+      const [
+        academicRecords,
+        leaves,
+        studentOutings,
+        active,
+        notifs,
+        vStats,
+      ] = await Promise.all([
+        StorageService.getAcademics().catch(() => []),
+        StorageService.getMyLeaves().catch(() => []),
+        StorageService.getMyOutings().catch(() => []),
+        StorageService.getActiveOuting().catch(() => null),
+        StorageService.getNotifications(userProfile?.usn || '1RV22CS089').catch(() => []),
+        StorageService.getVehicleStats().catch(() => ({ vidyagiriTotal: 0, healthCenterTotal: 0, totalBooked: 0 })),
+      ]);
 
-      setProfile(userProfile);
-      setAcademics(academicRecords);
-      setMyLeaves(leaves);
-      setOutings(studentOutings);
+      if (userProfile) setProfile(userProfile);
+      if (academicRecords) setAcademics(academicRecords);
+      if (leaves) setMyLeaves(leaves);
+      if (studentOutings) setOutings(studentOutings);
       setActiveOuting(active);
-      setNotifications(notifs);
-      setVehicleStats(vStats);
+      if (notifs) setNotifications(notifs);
+      if (vStats) setVehicleStats(vStats);
     } catch (err) {
       console.warn('Load error in HomeScreen', err);
     }
@@ -146,7 +155,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
       <Header
         profile={profile}
         onProfilePress={() => navigation.navigate('Profile')}
-        onAdminPress={() => navigation.navigate('AdminPortal')}
+        onAdminLongPress={() => navigation.navigate('AdminPortal')}
         onNotificationsPress={() => setIsNotifModalVisible(true)}
         unreadNotificationCount={notifications.filter((n) => !n.read).length}
       />
@@ -261,21 +270,17 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
                   <View
                     style={[
                       styles.approverBadge,
-                      escalation.isExpiredLimit && styles.approverBadgeDanger,
+                      leavesTaken > 10 && styles.approverBadgeDanger,
                     ]}
                   >
-                    {escalation.isExpiredLimit ? (
-                      <AlertTriangle size={12} color={colors.dangerDark} />
-                    ) : (
-                      <ShieldCheck size={12} color={colors.primary} />
-                    )}
+                    <ShieldCheck size={12} color={leavesTaken > 10 ? colors.dangerDark : colors.primary} />
                     <Text
                       style={[
                         styles.approverBadgeText,
-                        escalation.isExpiredLimit && { color: colors.dangerDark },
+                        leavesTaken > 10 && { color: colors.dangerDark },
                       ]}
                     >
-                      {escalation.requiredApprover} Approval
+                      {leavesTaken > 10 ? 'Exemption Policy' : 'Standard Quota'}
                     </Text>
                   </View>
                 </View>
@@ -303,6 +308,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
                   </TouchableOpacity>
                 </View>
               </View>
+
+              {leavesTaken > 10 && (
+                <View style={styles.leaveLimitNoticeBox}>
+                  <AlertTriangle size={13} color="#991B1B" />
+                  <Text style={styles.leaveLimitNoticeText}>
+                    Standard leave quota reached ({leavesTaken} days). Subsequent leaves are subject to formal medical or academic exemption.
+                  </Text>
+                </View>
+              )}
 
               {latestApprovedLeave && (
                 <TouchableOpacity
@@ -462,15 +476,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
                           History: {activeOuting.movementHistory.length} event(s) recorded • Last: {activeOuting.movementHistory[activeOuting.movementHistory.length - 1].action} ({activeOuting.movementHistory[activeOuting.movementHistory.length - 1].timestamp})
                         </Text>
                       )}
-
-                      <TouchableOpacity
-                        style={styles.trackHistoryLinkBtn}
-                        onPress={() => navigation.navigate('LeaveTab', { initialTab: 'gatelogs' })}
-                        activeOpacity={0.8}
-                      >
-                        <History size={12} color={colors.primary} />
-                        <Text style={styles.trackHistoryLinkText}>Track Complete Gate Check-In & Check-Out History →</Text>
-                      </TouchableOpacity>
                     </View>
 
                     {/* Curfew or Cooldown notices (full-width above action buttons) */}
@@ -593,46 +598,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
                     ))}
                   </View>
                 )}
-
-                {/* Gate Movement Tracking Banner Card */}
-                <TouchableOpacity
-                  style={styles.gateHistoryBannerRow}
-                  onPress={() => navigation.navigate('LeaveTab', { initialTab: 'gatelogs' })}
-                  activeOpacity={0.85}
-                >
-                  <View style={styles.gateHistoryBannerLeft}>
-                    <View style={styles.gateHistoryIconBadge}>
-                      <History size={16} color="#FFFFFF" />
-                    </View>
-                    <View style={{ flex: 1, minWidth: 0 }}>
-                      <Text style={styles.gateHistoryBannerTitle}>Track Check-In & Check-Out History</Text>
-                      <Text style={styles.gateHistoryBannerSub}>View live gate scanner logs, campus exit & return timings</Text>
-                    </View>
-                  </View>
-                  <ChevronRight size={16} color={colors.primary} />
-                </TouchableOpacity>
               </View>
             </View>
           );
-
-          const renderAlertsSection = () => {
-            if (!escalation.isExpiredLimit) return null;
-            return (
-              <View style={{ marginBottom: 16 }}>
-                <View
-                  style={styles.alertCard}
-                  accessible={true}
-                  accessibilityRole="alert"
-                  accessibilityLabel="Leave limit expired. Further leave requires medical document and Principal approval."
-                >
-                  <AlertTriangle size={18} color="#991B1B" />
-                  <Text style={styles.alertCardText}>
-                    Limitation of leave is expired. Further leave requires medical document and Principal approval.
-                  </Text>
-                </View>
-              </View>
-            );
-          };
 
           const renderShortcutsSection = () => (
             <View style={{ marginBottom: 16 }}>
@@ -694,13 +662,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
             return (
               <View style={styles.desktopColumnsRow}>
                 <View style={styles.desktopColLeft}>
-                  {renderLeaveSection()}
-                  {renderOutingSection()}
-                </View>
-                <View style={styles.desktopColRight}>
                   {renderAcademicSection()}
                   {renderShortcutsSection()}
-                  {renderAlertsSection()}
+                </View>
+                <View style={styles.desktopColRight}>
+                  {renderOutingSection()}
+                  {renderLeaveSection()}
                 </View>
               </View>
             );
@@ -708,11 +675,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
 
           return (
             <>
-              {renderLeaveSection()}
-              {renderOutingSection()}
               {renderAcademicSection()}
+              {renderOutingSection()}
+              {renderLeaveSection()}
               {renderShortcutsSection()}
-              {renderAlertsSection()}
             </>
           );
         })()}
@@ -1085,6 +1051,25 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: colors.primary,
     flexShrink: 1,
+  },
+  leaveLimitNoticeBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#FEF2F2',
+    borderColor: '#FECACA',
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    marginTop: 8,
+  },
+  leaveLimitNoticeText: {
+    fontSize: 11,
+    color: '#991B1B',
+    flex: 1,
+    fontWeight: '500',
+    lineHeight: 15,
   },
   applyBtnCol: {
     flexShrink: 0,

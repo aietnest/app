@@ -127,7 +127,7 @@ export const MessScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
       <Header
         profile={profile}
         onProfilePress={() => navigation.navigate('Profile')}
-        onAdminPress={() => navigation.navigate('AdminPortal')}
+        onAdminLongPress={() => navigation.navigate('AdminPortal')}
       />
 
       <KeyboardAvoidingView behavior={KBV_BEHAVIOR} style={{ flex: 1 }}>
