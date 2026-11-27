@@ -47,7 +47,15 @@ if (detectedIp) {
   console.log('[AIETNEST] Could not auto-detect Wi-Fi IP, falling back to default.');
 }
 
-const userArgs = process.argv.slice(2);
+let userArgs = process.argv.slice(2);
+// In Expo SDK 58, --tunnel defaults to Expo hosted service requiring login. Default to ngrok for zero-auth tunnels:
+if (userArgs.includes('--tunnel')) {
+  const tunnelIdx = userArgs.indexOf('--tunnel');
+  const nextArg = userArgs[tunnelIdx + 1];
+  if (!nextArg || nextArg.startsWith('-')) {
+    userArgs.splice(tunnelIdx + 1, 0, 'ngrok');
+  }
+}
 const args = ['expo', 'start', '-c', ...userArgs];
 console.log(`[AIETNEST] Starting Expo: npx ${args.join(' ')}`);
 

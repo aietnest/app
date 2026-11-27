@@ -29,8 +29,8 @@
   },
   "scripts": {
     "start": "node scripts/start.js",
-    "start:tunnel": "node scripts/start.js --tunnel",
-    "start:lan": "node scripts/start.js --lan",
+    "tunnel": "node scripts/start.js --tunnel ngrok",
+    "lan": "node scripts/start.js --lan",
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
