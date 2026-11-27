@@ -346,12 +346,14 @@ export interface MasterActivityItem {
 // VEHICLE BOOKING & HOSTEL CARE TRANSIT
 // =========================================================
 export type VehicleType = 'Eeco' | 'TT' | 'Mini Bus' | 'Bus';
-export type VehicleDestination = 'Vidyagiri' | 'Health Center';
+export type VehicleDestination = 'Vidyagiri' | 'Health Center' | 'Mijar (Hostel)';
+export type TransitRoute = 'Mijar to Vidhyagiri Health Center' | 'Health Center to Mijar';
 
 export interface VehicleSlot {
   id: string;
   vehicleType: VehicleType;
   destination: VehicleDestination;
+  route?: TransitRoute;
   departureTime: string; // e.g. "09:30 AM"
   departureMinutesFromMidnight: number; // For accurate 15-minute cutoff checking
   vehiclePlate: string; // e.g. "KA-19-M-2041"

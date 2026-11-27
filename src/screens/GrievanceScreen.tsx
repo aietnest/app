@@ -46,10 +46,16 @@ import {
   GrievanceTicket,
   VehicleType,
   VehicleDestination,
+  TransitRoute,
   VehicleSlot,
   VehicleBooking,
 } from '../types';
 import { StorageService } from '../services/storage';
+import {
+  MIJAR_TO_VIDHYAGIRI_TIMINGS,
+  HEALTH_CENTER_TO_MIJAR_TIMINGS,
+  findNextDeparture,
+} from '../utils/vehicleTimings';
 
 export const GrievanceScreen: React.FC<{ navigation: any; route?: any }> = ({ navigation, route }) => {
   const [profile, setProfile] = useState<UserProfile | null>(null);
@@ -82,12 +88,16 @@ export const GrievanceScreen: React.FC<{ navigation: any; route?: any }> = ({ na
   const [isVehicleFormVisible, setIsVehicleFormVisible] = useState(false);
   const [rosterFilter, setRosterFilter] = useState<'all' | 'Vidyagiri' | 'Health Center'>('all');
 
+  // Official Vehicle Timing Routes
+  const [selectedRoute, setSelectedRoute] = useState<TransitRoute>('Mijar to Vidhyagiri Health Center');
+  const [scheduleRouteTab, setScheduleRouteTab] = useState<TransitRoute>('Mijar to Vidhyagiri Health Center');
+
   // Vehicle Booking Form Inputs
   const [selectedDestination, setSelectedDestination] = useState<VehicleDestination>('Vidyagiri');
   const [selectedVehicleType, setSelectedVehicleType] = useState<VehicleType>('TT');
-  const [selectedDepartureTime, setSelectedDepartureTime] = useState('08:30 AM');
+  const [selectedDepartureTime, setSelectedDepartureTime] = useState('08:45 AM');
   const [customTimeInput, setCustomTimeInput] = useState('');
-  const [travelReason, setTravelReason] = useState('Academic Lab & Library Reference at Vidyagiri');
+  const [travelReason, setTravelReason] = useState('Academic Lab, Library & Clinic Transit to Vidyagiri Health Center');
   const [isHealthEmergency, setIsHealthEmergency] = useState(false);
   const [isBookingVehicle, setIsBookingVehicle] = useState(false);
 
@@ -115,17 +125,38 @@ export const GrievanceScreen: React.FC<{ navigation: any; route?: any }> = ({ na
     loadData();
   }, [loadData]);
 
-  // Destination Change Handler
+  // Route & Destination Change Handlers
+  const handleSelectRoute = (route: TransitRoute) => {
+    setSelectedRoute(route);
+    setCustomTimeInput('');
+    if (route === 'Health Center to Mijar') {
+      setSelectedDestination('Mijar (Hostel)');
+      setSelectedDepartureTime(HEALTH_CENTER_TO_MIJAR_TIMINGS[1]); // 08:15 AM
+      setTravelReason('Return Transit to Mijar Hostel Campus');
+    } else {
+      setSelectedDestination('Vidyagiri');
+      setSelectedDepartureTime(MIJAR_TO_VIDHYAGIRI_TIMINGS[3]); // 08:45 AM
+      setTravelReason('Academic Lab, Library & Clinic Transit to Vidyagiri Health Center');
+    }
+  };
+
   const handleSelectDestination = (dest: VehicleDestination) => {
     setSelectedDestination(dest);
     setCustomTimeInput('');
     if (dest === 'Health Center') {
+      setSelectedRoute('Mijar to Vidhyagiri Health Center');
       setSelectedVehicleType('Eeco');
-      setSelectedDepartureTime('09:15 AM');
+      setSelectedDepartureTime('09:30 AM');
       setTravelReason('Hostel Sick Bay Physician Follow-up / Routine Health Check');
-    } else {
+    } else if (dest === 'Mijar (Hostel)') {
+      setSelectedRoute('Health Center to Mijar');
       setSelectedVehicleType('TT');
-      setSelectedDepartureTime('08:30 AM');
+      setSelectedDepartureTime('08:15 AM');
+      setTravelReason('Return Transit to Mijar Hostel Campus');
+    } else {
+      setSelectedRoute('Mijar to Vidhyagiri Health Center');
+      setSelectedVehicleType('TT');
+      setSelectedDepartureTime('08:45 AM');
       setTravelReason('Academic Lab & Library Reference at Vidyagiri');
     }
   };
@@ -273,10 +304,16 @@ export const GrievanceScreen: React.FC<{ navigation: any; route?: any }> = ({ na
     { type: 'Bus', label: 'Campus Bus (Standard)', seats: 45, icon: '🚍' },
   ];
 
-  const presetTimesForDest: string[] =
-    selectedDestination === 'Vidyagiri'
-      ? ['08:30 AM', '10:00 AM', '01:30 PM', '05:00 PM']
-      : ['09:15 AM', '11:45 AM', '03:15 PM', '06:30 PM'];
+  const presetTimesForDest: readonly string[] =
+    selectedRoute === 'Health Center to Mijar' || selectedDestination === 'Mijar (Hostel)'
+      ? HEALTH_CENTER_TO_MIJAR_TIMINGS
+      : MIJAR_TO_VIDHYAGIRI_TIMINGS;
+
+  const activeScheduleTimings =
+    scheduleRouteTab === 'Health Center to Mijar'
+      ? HEALTH_CENTER_TO_MIJAR_TIMINGS
+      : MIJAR_TO_VIDHYAGIRI_TIMINGS;
+  const nextDepartureInfo = findNextDeparture(activeScheduleTimings);
 
   const filteredBookings = allVehicleBookings.filter((b) => {
     if (rosterFilter === 'all') return true;
@@ -644,33 +681,37 @@ export const GrievanceScreen: React.FC<{ navigation: any; route?: any }> = ({ na
                   </TouchableOpacity>
                 </View>
 
-                {/* 1. Destination Selection */}
-                <Text style={styles.formSectionLabel}>1. Select Destination</Text>
+                {/* 1. Route & Destination Selection */}
+                <Text style={styles.formSectionLabel}>1. Select Route & Direction</Text>
                 <View style={styles.destToggleRow}>
                   <TouchableOpacity
                     style={[
                       styles.destBtn,
-                      selectedDestination === 'Vidyagiri' && styles.destBtnActive,
+                      selectedRoute === 'Mijar to Vidhyagiri Health Center' && styles.destBtnActive,
                     ]}
-                    onPress={() => handleSelectDestination('Vidyagiri')}
+                    onPress={() => handleSelectRoute('Mijar to Vidhyagiri Health Center')}
                     activeOpacity={0.8}
                   >
                     <GraduationCap
                       size={18}
-                      color={selectedDestination === 'Vidyagiri' ? colors.primary : colors.textSecondary}
+                      color={
+                        selectedRoute === 'Mijar to Vidhyagiri Health Center'
+                          ? colors.primary
+                          : colors.textSecondary
+                      }
                     />
                     <View style={{ flex: 1, minWidth: 0 }}>
                       <Text
                         style={[
                           styles.destBtnTitle,
-                          selectedDestination === 'Vidyagiri' && styles.destBtnTitleActive,
+                          selectedRoute === 'Mijar to Vidhyagiri Health Center' && styles.destBtnTitleActive,
                         ]}
                       >
-                        Vidyagiri Campus
+                        Mijar ➔ Vidhyagiri
                       </Text>
-                      <Text style={styles.destBtnSub}>Academic & Library Shuttle</Text>
+                      <Text style={styles.destBtnSub}>Health Center & Campus (17 Trips)</Text>
                     </View>
-                    {selectedDestination === 'Vidyagiri' && (
+                    {selectedRoute === 'Mijar to Vidhyagiri Health Center' && (
                       <CheckCircle2 size={16} color={colors.primary} />
                     )}
                   </TouchableOpacity>
@@ -678,31 +719,71 @@ export const GrievanceScreen: React.FC<{ navigation: any; route?: any }> = ({ na
                   <TouchableOpacity
                     style={[
                       styles.destBtn,
-                      selectedDestination === 'Health Center' && styles.destBtnActiveHealth,
+                      selectedRoute === 'Health Center to Mijar' && styles.destBtnActiveReturn,
                     ]}
-                    onPress={() => handleSelectDestination('Health Center')}
+                    onPress={() => handleSelectRoute('Health Center to Mijar')}
                     activeOpacity={0.8}
                   >
                     <HeartPulse
                       size={18}
-                      color={selectedDestination === 'Health Center' ? '#0D9488' : colors.textSecondary}
+                      color={selectedRoute === 'Health Center to Mijar' ? '#D97706' : colors.textSecondary}
                     />
                     <View style={{ flex: 1, minWidth: 0 }}>
                       <Text
                         style={[
                           styles.destBtnTitle,
-                          selectedDestination === 'Health Center' && { color: '#0F766E' },
+                          selectedRoute === 'Health Center to Mijar' && { color: '#B45309' },
                         ]}
                       >
-                        Health Center / Clinic
+                        Health Center ➔ Mijar
                       </Text>
-                      <Text style={styles.destBtnSub}>Hostel Care Medical Transit</Text>
+                      <Text style={styles.destBtnSub}>Return to Hostel (13 Trips)</Text>
                     </View>
-                    {selectedDestination === 'Health Center' && (
-                      <CheckCircle2 size={16} color="#0D9488" />
+                    {selectedRoute === 'Health Center to Mijar' && (
+                      <CheckCircle2 size={16} color="#D97706" />
                     )}
                   </TouchableOpacity>
                 </View>
+
+                {selectedRoute === 'Mijar to Vidhyagiri Health Center' && (
+                  <View style={{ marginTop: 8, marginBottom: 4 }}>
+                    <Text style={styles.subFieldLabel}>Sub-Destination:</Text>
+                    <View style={{ flexDirection: 'row', gap: 8 }}>
+                      <TouchableOpacity
+                        style={[
+                          styles.subDestChip,
+                          selectedDestination === 'Vidyagiri' && styles.subDestChipActive,
+                        ]}
+                        onPress={() => handleSelectDestination('Vidyagiri')}
+                      >
+                        <Text
+                          style={[
+                            styles.subDestChipText,
+                            selectedDestination === 'Vidyagiri' && styles.subDestChipTextActive,
+                          ]}
+                        >
+                          🎓 Vidyagiri Campus
+                        </Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={[
+                          styles.subDestChip,
+                          selectedDestination === 'Health Center' && styles.subDestChipActiveHealth,
+                        ]}
+                        onPress={() => handleSelectDestination('Health Center')}
+                      >
+                        <Text
+                          style={[
+                            styles.subDestChipText,
+                            selectedDestination === 'Health Center' && { color: '#0F766E' },
+                          ]}
+                        >
+                          🏥 Health Center / Clinic
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                )}
 
                 {/* 2. Vehicle Type Selection */}
                 <Text style={styles.formSectionLabel}>2. Select Vehicle Type</Text>
@@ -734,9 +815,11 @@ export const GrievanceScreen: React.FC<{ navigation: any; route?: any }> = ({ na
                 </View>
 
                 {/* 3. Assigned Vehicle Timing */}
-                <Text style={styles.formSectionLabel}>3. Vehicle Departure Timing</Text>
+                <Text style={styles.formSectionLabel}>3. Vehicle Departure Timing (Official Timetable)</Text>
                 <Text style={styles.timingGuideText}>
-                  Scheduled slots for {selectedDestination}:
+                  {selectedRoute === 'Health Center to Mijar'
+                    ? 'Official Health Center ➔ Mijar return timings (13 departures):'
+                    : 'Official Mijar ➔ Vidhyagiri Health Center timings (17 departures):'}
                 </Text>
 
                 <View style={styles.timingPillRow}>
@@ -957,12 +1040,134 @@ export const GrievanceScreen: React.FC<{ navigation: any; route?: any }> = ({ na
               </View>
             )}
 
-            {/* DAILY VEHICLE TRANSIT SCHEDULE */}
+            {/* OFFICIAL AIET VEHICLE TIMETABLE (FROM NOTIFICATION / CIRCULAR) */}
+            <View style={styles.officialTimetableCard}>
+              <View style={styles.officialTimetableHeader}>
+                <View style={styles.officialBadgeIcon}>
+                  <Bus size={18} color="#FFFFFF" />
+                </View>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={styles.officialTimetableTitle}>Official Campus Transit Timetable</Text>
+                  <Text style={styles.officialTimetableSub}>
+                    Alva's Institute of Engineering & Technology • 30 Daily Departures
+                  </Text>
+                </View>
+              </View>
+
+              {/* Route Tabs */}
+              <View style={styles.timetableTabRow}>
+                <TouchableOpacity
+                  style={[
+                    styles.timetableTabBtn,
+                    scheduleRouteTab === 'Mijar to Vidhyagiri Health Center' && styles.timetableTabBtnActive,
+                  ]}
+                  onPress={() => setScheduleRouteTab('Mijar to Vidhyagiri Health Center')}
+                  activeOpacity={0.8}
+                >
+                  <Text
+                    style={[
+                      styles.timetableTabBtnText,
+                      scheduleRouteTab === 'Mijar to Vidhyagiri Health Center' && styles.timetableTabBtnTextActive,
+                    ]}
+                  >
+                    Mijar ➔ Health Center (17)
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[
+                    styles.timetableTabBtn,
+                    scheduleRouteTab === 'Health Center to Mijar' && styles.timetableTabBtnActiveReturn,
+                  ]}
+                  onPress={() => setScheduleRouteTab('Health Center to Mijar')}
+                  activeOpacity={0.8}
+                >
+                  <Text
+                    style={[
+                      styles.timetableTabBtnText,
+                      scheduleRouteTab === 'Health Center to Mijar' && styles.timetableTabBtnTextActiveReturn,
+                    ]}
+                  >
+                    Health Center ➔ Mijar (13)
+                  </Text>
+                </TouchableOpacity>
+              </View>
+
+              {/* Next Departure Banner */}
+              <View style={styles.nextDepBanner}>
+                <Clock size={14} color="#0F766E" />
+                <Text style={styles.nextDepText}>
+                  Next Departure: <Text style={{ fontWeight: '800' }}>{nextDepartureInfo.next}</Text>
+                  {nextDepartureInfo.diffMinutes > 0 ? ` (in ${nextDepartureInfo.diffMinutes} mins)` : ''} • Tap any slot to book
+                </Text>
+              </View>
+
+              {/* Timetable Grid */}
+              <View style={styles.timetableGrid}>
+                {activeScheduleTimings.map((timeStr, idx) => {
+                  const check = StorageService.checkVehicleSlotCutoff(timeStr);
+                  const isNext = timeStr === nextDepartureInfo.next;
+                  const isDeparted = check.minutesRemaining < 0;
+
+                  return (
+                    <TouchableOpacity
+                      key={`${scheduleRouteTab}-${timeStr}`}
+                      style={[
+                        styles.timetableChip,
+                        isNext && styles.timetableChipNext,
+                        isDeparted && styles.timetableChipDeparted,
+                      ]}
+                      onPress={() => {
+                        handleSelectRoute(scheduleRouteTab);
+                        setSelectedDepartureTime(timeStr);
+                        setCustomTimeInput('');
+                        setIsVehicleFormVisible(true);
+                      }}
+                      activeOpacity={0.7}
+                    >
+                      <View style={[styles.chipNumBadge, isNext && styles.chipNumBadgeNext]}>
+                        <Text style={[styles.chipNumText, isNext && styles.chipNumTextNext]}>
+                          #{idx + 1}
+                        </Text>
+                      </View>
+                      <Text style={[styles.chipTimeText, isNext && styles.chipTimeTextNext]}>
+                        {timeStr}
+                      </Text>
+                      {isNext && (
+                        <View style={styles.chipNextTag}>
+                          <Text style={styles.chipNextTagText}>NEXT</Text>
+                        </View>
+                      )}
+                      {isDeparted && (
+                        <Text style={styles.chipDepartedTagText}>Departed</Text>
+                      )}
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              <Text style={styles.timetableTapHint}>
+                💡 15-minute advance booking required. Tap any departure above to autofill your transit booking.
+              </Text>
+            </View>
+
+            {/* DAILY VEHICLE TRANSIT SLOTS */}
             <View style={styles.scheduleSection}>
-              <Text style={styles.sectionHeading}>Today's Vehicle Schedule (Eeco, TT, Mini Bus, Bus)</Text>
+              <View style={{ marginBottom: 12 }}>
+                <Text style={styles.sectionHeading}>
+                  {scheduleRouteTab === 'Health Center to Mijar'
+                    ? "Today's Schedule: Health Center ➔ Mijar Slots"
+                    : "Today's Schedule: Mijar ➔ Vidhyagiri Health Center Slots"}
+                </Text>
+                <Text style={styles.scheduleSubHeading}>
+                  Live capacity, assigned drivers, and vehicle registration for {scheduleRouteTab}.
+                </Text>
+              </View>
 
               <View style={styles.scheduleList}>
-                {vehicleSlots.map((slot) => {
+                {vehicleSlots
+                  .filter((s) => !s.route || s.route === scheduleRouteTab)
+                  .map((slot) => {
                   const check = StorageService.checkVehicleSlotCutoff(slot.departureTime);
                   const bookedInSlot = allVehicleBookings.filter(
                     (b) =>
@@ -978,18 +1183,28 @@ export const GrievanceScreen: React.FC<{ navigation: any; route?: any }> = ({ na
                         <View
                           style={[
                             styles.slotIconBadge,
-                            slot.destination === 'Health Center' && { backgroundColor: '#F0FDFA' },
+                            (slot.destination === 'Health Center' || slot.route === 'Health Center to Mijar') && {
+                              backgroundColor: '#F0FDFA',
+                            },
                           ]}
                         >
                           {slot.vehicleType === 'Eeco' ? (
                             <Car
                               size={18}
-                              color={slot.destination === 'Health Center' ? '#0D9488' : colors.primary}
+                              color={
+                                slot.destination === 'Health Center' || slot.route === 'Health Center to Mijar'
+                                  ? '#0D9488'
+                                  : colors.primary
+                              }
                             />
                           ) : (
                             <Bus
                               size={18}
-                              color={slot.destination === 'Health Center' ? '#0D9488' : colors.primary}
+                              color={
+                                slot.destination === 'Health Center' || slot.route === 'Health Center to Mijar'
+                                  ? '#0D9488'
+                                  : colors.primary
+                              }
                             />
                           )}
                         </View>
@@ -1000,12 +1215,14 @@ export const GrievanceScreen: React.FC<{ navigation: any; route?: any }> = ({ na
                               style={[
                                 styles.slotDestBadge,
                                 slot.destination === 'Health Center' && styles.slotDestBadgeHealth,
+                                slot.destination === 'Mijar (Hostel)' && styles.slotDestBadgeReturn,
                               ]}
                             >
                               <Text
                                 style={[
                                   styles.slotDestText,
                                   slot.destination === 'Health Center' && { color: '#0F766E' },
+                                  slot.destination === 'Mijar (Hostel)' && { color: '#B45309' },
                                 ]}
                               >
                                 {slot.destination}
@@ -1024,7 +1241,11 @@ export const GrievanceScreen: React.FC<{ navigation: any; route?: any }> = ({ na
                           <TouchableOpacity
                             style={styles.quickBookSlotBtn}
                             onPress={() => {
-                              setSelectedDestination(slot.destination);
+                              if (slot.route) {
+                                handleSelectRoute(slot.route);
+                              } else {
+                                handleSelectDestination(slot.destination);
+                              }
                               setSelectedVehicleType(slot.vehicleType);
                               setSelectedDepartureTime(slot.departureTime);
                               setCustomTimeInput('');
@@ -2296,5 +2517,203 @@ const styles = StyleSheet.create({
     fontSize: 9,
     fontWeight: '700',
     color: '#DC2626',
+  },
+
+  // Official Vehicle Timings & Return Route Styles
+  destBtnActiveReturn: {
+    borderColor: '#F59E0B',
+    backgroundColor: '#FFFBEB',
+  },
+  subDestChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 6,
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  subDestChipActive: {
+    backgroundColor: colors.primarySubtle,
+    borderColor: colors.primary,
+  },
+  subDestChipActiveHealth: {
+    backgroundColor: '#F0FDFA',
+    borderColor: '#0D9488',
+  },
+  subDestChipText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: colors.textSecondary,
+  },
+  subDestChipTextActive: {
+    color: colors.primaryDark,
+  },
+  slotDestBadgeReturn: {
+    backgroundColor: '#FFFBEB',
+  },
+  scheduleSubHeading: {
+    fontSize: 12,
+    color: colors.textSecondary,
+    marginTop: 2,
+  },
+  officialTimetableCard: {
+    backgroundColor: colors.surfaceCard,
+    borderRadius: 14,
+    padding: 16,
+    marginBottom: 20,
+    borderWidth: 1,
+    borderColor: colors.border,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 6,
+    elevation: 2,
+  },
+  officialTimetableHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginBottom: 14,
+  },
+  officialBadgeIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 10,
+    backgroundColor: colors.primary,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  officialTimetableTitle: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: colors.text,
+  },
+  officialTimetableSub: {
+    fontSize: 11,
+    color: colors.textSecondary,
+    marginTop: 2,
+  },
+  timetableTabRow: {
+    flexDirection: 'row',
+    backgroundColor: '#F1F5F9',
+    borderRadius: 8,
+    padding: 3,
+    gap: 4,
+    marginBottom: 12,
+  },
+  timetableTabBtn: {
+    flex: 1,
+    paddingVertical: 8,
+    alignItems: 'center',
+    borderRadius: 6,
+  },
+  timetableTabBtnActive: {
+    backgroundColor: colors.primary,
+  },
+  timetableTabBtnActiveReturn: {
+    backgroundColor: '#D97706',
+  },
+  timetableTabBtnText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: colors.textSecondary,
+  },
+  timetableTabBtnTextActive: {
+    color: '#FFFFFF',
+  },
+  timetableTabBtnTextActiveReturn: {
+    color: '#FFFFFF',
+  },
+  nextDepBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#F0FDFA',
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#CCFBF1',
+    marginBottom: 14,
+  },
+  nextDepText: {
+    fontSize: 12,
+    color: '#0F766E',
+    fontWeight: '600',
+    flex: 1,
+  },
+  timetableGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  timetableChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+  },
+  timetableChipNext: {
+    backgroundColor: '#ECFDF5',
+    borderColor: '#10B981',
+    borderWidth: 1.5,
+  },
+  timetableChipDeparted: {
+    opacity: 0.55,
+    backgroundColor: '#F1F5F9',
+  },
+  chipNumBadge: {
+    backgroundColor: '#E2E8F0',
+    borderRadius: 4,
+    paddingHorizontal: 4,
+    paddingVertical: 1,
+  },
+  chipNumBadgeNext: {
+    backgroundColor: '#10B981',
+  },
+  chipNumText: {
+    fontSize: 9,
+    fontWeight: '800',
+    color: colors.textSecondary,
+  },
+  chipNumTextNext: {
+    color: '#FFFFFF',
+  },
+  chipTimeText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.text,
+  },
+  chipTimeTextNext: {
+    color: '#065F46',
+    fontWeight: '800',
+  },
+  chipNextTag: {
+    backgroundColor: '#10B981',
+    borderRadius: 4,
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+  },
+  chipNextTagText: {
+    fontSize: 9,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  chipDepartedTagText: {
+    fontSize: 9,
+    fontWeight: '600',
+    color: '#94A3B8',
+  },
+  timetableTapHint: {
+    fontSize: 11,
+    color: colors.textSecondary,
+    fontStyle: 'italic',
+    marginTop: 12,
+    lineHeight: 16,
   },
 });
