@@ -305,6 +305,7 @@ const initialData = {
   gateLogs: [],
   auditLogs: [],
   profiles: {},
+  studentAuth: {},
 };
 
 const REQUIRED_ARRAYS = [
@@ -776,6 +777,7 @@ module.exports = {
   mutateDb,
   getIntegrityStatusAsync,
   getStudentAuthPg: pg.getStudentAuthPg,
+  getStudentAuthByEmailPg: pg.getStudentAuthByEmailPg,
   upsertStudentAuthPg: pg.upsertStudentAuthPg,
   deleteStudentAuthPg: pg.deleteStudentAuthPg,
   getAdminAuthPg: pg.getAdminAuthPg,

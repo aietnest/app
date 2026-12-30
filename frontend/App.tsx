@@ -23,6 +23,7 @@ import { AdminPortalScreen } from './src/screens/AdminPortalScreen';
 import { DocumentScreen } from './src/screens/DocumentScreen';
 import { StudentLoginScreen } from './src/screens/StudentLoginScreen';
 import { SecureSessionService } from './src/services/secureSession';
+import { StorageService } from './src/services/storage';
 import { api } from './src/services/api';
 
 const Tab = createBottomTabNavigator();
@@ -145,6 +146,7 @@ export default function App() {
   useEffect(() => {
     let active = true;
     const unsubscribe = SecureSessionService.onStudentUnauthorized(() => {
+      void StorageService.clearUserCache();
       if (active) {
         setStudentAuthenticated(false);
         setOfflineMode(false);
@@ -158,12 +160,16 @@ export default function App() {
           const check = await api.verifyStudentSession();
           if (!active) return;
           if (check.ok || check.status === 0) {
+            if (stored.profile?.usn) {
+              await StorageService.hydrateSessionProfile(stored.profile, false);
+            }
             setStudentAuthenticated(true);
             if (check.ok) {
               api.flushSyncQueue().catch(() => {});
             }
           } else {
             await SecureSessionService.clearStudentSession();
+            await StorageService.clearUserCache();
           }
         }
       } finally {
@@ -245,7 +251,8 @@ export default function App() {
                 />
               ) : (
                 <StudentLoginScreen
-                  onAuthenticated={() => {
+                  onAuthenticated={async (session) => {
+                    await StorageService.hydrateSessionProfile(session.profile, true);
                     setOfflineMode(false);
                     setStudentAuthenticated(true);
                     api.flushSyncQueue().catch(() => {});

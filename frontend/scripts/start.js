@@ -34,12 +34,24 @@ function findBestHostIp() {
 
 const detectedIp = findBestHostIp();
 const envLocalPath = path.resolve(__dirname, '..', '.env.local');
+const autoApiUrl =
+  !process.env.EXPO_PUBLIC_API_URL && detectedIp
+    ? `http://${detectedIp}:5000/api`
+    : undefined;
 
 if (detectedIp) {
   console.log(`[AIETNEST] Detected active network IP: ${detectedIp}`);
   process.env.REACT_NATIVE_PACKAGER_HOSTNAME = detectedIp;
+  if (autoApiUrl) {
+    console.log(`[AIETNEST] Mobile API URL set to: ${autoApiUrl}`);
+  }
   try {
-    fs.writeFileSync(envLocalPath, `# Auto-configured by scripts/start.js\nREACT_NATIVE_PACKAGER_HOSTNAME=${detectedIp}\n`);
+    const lines = [
+      '# Auto-configured by scripts/start.js',
+      `REACT_NATIVE_PACKAGER_HOSTNAME=${detectedIp}`,
+      ...(autoApiUrl ? [`EXPO_PUBLIC_API_URL=${autoApiUrl}`] : []),
+    ];
+    fs.writeFileSync(envLocalPath, lines.join('\n') + '\n');
   } catch (err) {
     // Ignore write error
   }
@@ -60,20 +72,19 @@ const args = ['expo', 'start', '-c', ...userArgs];
 console.log(`[AIETNEST] Starting Expo: npx ${args.join(' ')}`);
 
 const isWin = process.platform === 'win32';
+const childEnv = {
+  ...process.env,
+  ...(detectedIp ? { REACT_NATIVE_PACKAGER_HOSTNAME: detectedIp } : {}),
+  ...(autoApiUrl ? { EXPO_PUBLIC_API_URL: autoApiUrl } : {}),
+};
 const child = isWin
   ? spawn('cmd.exe', ['/c', 'npx', ...args], {
       stdio: 'inherit',
-      env: {
-        ...process.env,
-        ...(detectedIp ? { REACT_NATIVE_PACKAGER_HOSTNAME: detectedIp } : {}),
-      },
+      env: childEnv,
     })
   : spawn('npx', args, {
       stdio: 'inherit',
-      env: {
-        ...process.env,
-        ...(detectedIp ? { REACT_NATIVE_PACKAGER_HOSTNAME: detectedIp } : {}),
-      },
+      env: childEnv,
     });
 
 child.on('exit', (code) => {

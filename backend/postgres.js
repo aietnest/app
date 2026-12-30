@@ -916,6 +916,16 @@ async function getStudentAuthPg(usn) {
   return { usn: r.usn, email: r.email, name: r.name, role: 'Student', passwordHash: r.password_hash };
 }
 
+async function getStudentAuthByEmailPg(email) {
+  const { rows } = await getPool().query(
+    'SELECT usn, email, name, password_hash FROM student_auth WHERE LOWER(email) = $1 LIMIT 1',
+    [String(email).trim().toLowerCase()]
+  );
+  if (rows.length === 0) return null;
+  const r = rows[0];
+  return { usn: r.usn, email: r.email, name: r.name, role: 'Student', passwordHash: r.password_hash };
+}
+
 async function upsertStudentAuthPg({ usn, email, name, passwordHash }) {
   await getPool().query(
     `INSERT INTO student_auth (usn, email, name, password_hash, updated_at)
@@ -1002,6 +1012,7 @@ module.exports = {
   readSnapshot,
   writeSnapshot,
   getStudentAuthPg,
+  getStudentAuthByEmailPg,
   upsertStudentAuthPg,
   deleteStudentAuthPg,
   getAdminAuthPg,

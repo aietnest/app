@@ -9,8 +9,23 @@ function isLocalDevHost(url: string): boolean {
   );
 }
 
+function isTunnelHost(host: string): boolean {
+  return /\.(exp\.direct|ngrok\.io|ngrok-free\.app|ngrok\.app|trycloudflare\.com)$/i.test(host.trim());
+}
+
 const getDevServerHost = (): string => {
-  // If explicitly overridden via environment variable, enforce HTTPS for non-local hosts
+  // 1. Web browser: prefer same hostname when EXPO_PUBLIC_API_URL is just an auto-injected local IP
+  if (Platform.OS === 'web' && typeof window !== 'undefined' && window.location) {
+    const envUrl = process.env.EXPO_PUBLIC_API_URL?.trim().replace(/\/+$/, '');
+    if (envUrl && envUrl.startsWith('https://')) {
+      return envUrl;
+    }
+    const hostname = window.location.hostname || 'localhost';
+    const protocol = window.location.protocol === 'https:' ? 'https:' : 'http:';
+    return `${protocol}//${hostname}:5000/api`;
+  }
+
+  // 2. Explicit environment override (includes auto-configured LAN IP from scripts/start.js)
   if (process.env.EXPO_PUBLIC_API_URL) {
     const configured = process.env.EXPO_PUBLIC_API_URL.trim().replace(/\/+$/, '');
     if (configured.startsWith('https://') || isLocalDevHost(configured)) {
@@ -19,20 +34,13 @@ const getDevServerHost = (): string => {
     console.warn('[API Security] Refusing insecure HTTP remote API URL; falling back to local dev host.');
   }
 
-  // Web browser environment
-  if (Platform.OS === 'web' && typeof window !== 'undefined' && window.location) {
-    const hostname = window.location.hostname || 'localhost';
-    const protocol = window.location.protocol === 'https:' ? 'https:' : 'http:';
-    return `${protocol}//${hostname}:5000/api`;
-  }
-
-  // Real mobile device or simulator via Metro bundle script URL
+  // 3. Real mobile device or simulator via Metro bundle script URL (ignore tunnel domains that don't forward :5000)
   try {
     const scriptURL = NativeModules.SourceCode?.scriptURL;
     if (scriptURL) {
       const address = scriptURL.split('://')[1]?.split('/')[0];
       const host = address?.split(':')[0];
-      if (host && host !== '127.0.0.1' && host !== 'localhost') {
+      if (host && host !== '127.0.0.1' && host !== 'localhost' && !isTunnelHost(host)) {
         return `http://${host}:5000/api`;
       }
     }
@@ -40,7 +48,7 @@ const getDevServerHost = (): string => {
     // ignore
   }
 
-  // Fallback: Android emulator uses 10.0.2.2, iOS simulator uses localhost
+  // 4. Fallback: Android emulator uses 10.0.2.2, iOS simulator uses localhost
   return Platform.OS === 'android' ? 'http://10.0.2.2:5000/api' : 'http://localhost:5000/api';
 };
 
@@ -253,8 +261,8 @@ class ApiClient {
         ok: false,
         status: 0,
         error: isAbort
-          ? 'Connection timed out. Please verify the backend server is reachable.'
-          : 'Backend server is offline. You can continue in cached offline mode or retry when connected.',
+          ? `Connection timed out reaching ${this.baseUrl}. Verify the backend server is running and both devices are on the same Wi-Fi (port 5000 allowed in firewall).`
+          : `Backend server is offline (could not reach ${this.baseUrl}). Ensure backend is running, phone & PC are on the same Wi-Fi, and port 5000 is allowed in Windows Firewall.`,
       };
     } finally {
       clearTimeout(timeoutId);

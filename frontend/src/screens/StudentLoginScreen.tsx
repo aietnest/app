@@ -71,8 +71,16 @@ export const StudentLoginScreen: React.FC<StudentLoginScreenProps> = ({
     setError('');
     setServerUnreachable(false);
 
-    const cleanUsn = usn.trim().toUpperCase();
-    if (!/^[A-Z0-9]{6,20}$/.test(cleanUsn)) {
+    const rawInput = usn.trim();
+    const isEmailInput = mode === 'login' && rawInput.includes('@');
+    const cleanIdentifier = isEmailInput ? rawInput.toLowerCase() : rawInput.toUpperCase();
+
+    if (mode === 'login') {
+      if (isEmailInput ? !isValidEmail(cleanIdentifier) : !/^[A-Z0-9]{6,20}$/.test(cleanIdentifier)) {
+        setError('Enter a valid USN (6–20 letters/numbers) or institutional email address.');
+        return;
+      }
+    } else if (!/^[A-Z0-9]{6,20}$/.test(cleanIdentifier)) {
       setError('Enter a valid USN (6–20 letters/numbers, e.g. 1RV22CS089).');
       return;
     }
@@ -100,9 +108,9 @@ export const StudentLoginScreen: React.FC<StudentLoginScreenProps> = ({
     try {
       const result =
         mode === 'login'
-          ? await api.studentLogin(cleanUsn, password)
+          ? await api.studentLogin(cleanIdentifier, password)
           : await api.studentRegister({
-              usn: cleanUsn,
+              usn: cleanIdentifier,
               name: name.trim(),
               email: email.trim().toLowerCase(),
               password,
@@ -174,12 +182,12 @@ export const StudentLoginScreen: React.FC<StudentLoginScreenProps> = ({
             </Text>
             <Text style={styles.cardHint}>
               {mode === 'login'
-                ? 'Sign in with your University Seat Number (USN) to access gate passes, leaves, mess, and hostel care.'
+                ? 'Sign in with your USN or registered email address to access gate passes, leaves, mess, and hostel care.'
                 : 'Register your personal student account. All passes and requests are securely linked to your USN.'}
             </Text>
 
-            {/* USN */}
-            <Text style={styles.label}>USN *</Text>
+            {/* USN (or Email on sign in) */}
+            <Text style={styles.label}>{mode === 'login' ? 'USN or Email *' : 'USN *'}</Text>
             <View style={styles.inputRow}>
               <Shield size={16} color={colors.textSecondary} />
               <TextInput
@@ -189,9 +197,10 @@ export const StudentLoginScreen: React.FC<StudentLoginScreenProps> = ({
                   setUsn(t);
                   if (error) setError('');
                 }}
-                placeholder="e.g. 1RV22CS089"
+                placeholder={mode === 'login' ? 'e.g. 1RV22CS089 or you@aiet.edu.in' : 'e.g. 1RV22CS089'}
                 placeholderTextColor="#94A3B8"
-                autoCapitalize="characters"
+                autoCapitalize={mode === 'login' ? 'none' : 'characters'}
+                keyboardType={mode === 'login' ? 'email-address' : 'default'}
                 autoCorrect={false}
               />
             </View>

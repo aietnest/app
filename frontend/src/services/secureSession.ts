@@ -186,6 +186,11 @@ export const SecureSessionService = {
     return memoryStudentSession.user?.usn || null;
   },
 
+  getCachedStudentProfile(): any | null {
+    if (!memoryStudentSession || isExpired(memoryStudentSession)) return null;
+    return memoryStudentSession.profile || null;
+  },
+
   async clearStudentSession(): Promise<void> {
     memoryStudentSession = null;
     await removeValue(STUDENT_SESSION_KEY);

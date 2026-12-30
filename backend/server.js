@@ -8,6 +8,7 @@ const {
   mutateDb,
   getIntegrityStatusAsync,
   getStudentAuthPg,
+  getStudentAuthByEmailPg,
   upsertStudentAuthPg,
   deleteStudentAuthPg,
   getAdminAuthPg,
@@ -133,7 +134,8 @@ function getOrCreateStudentProfile(db, usn) {
   }
   const dirEntry = (db.students || []).find((s) => String(s.usn).toUpperCase() === cleanUsn);
   if (dirEntry) {
-    const authUser = STUDENT_USERS.get(cleanUsn);
+    const authUser =
+      (db.studentAuth && db.studentAuth[cleanUsn]) || STUDENT_USERS.get(cleanUsn);
     const created = {
       usn: cleanUsn,
       name: dirEntry.name || cleanUsn,
@@ -369,27 +371,64 @@ app.post(
   })
 );
 
+// Resolve persisted student auth record by USN or email across PostgreSQL -> db.json -> dev seeds
+async function findStudentAuth(identifier) {
+  const raw = String(identifier || '').trim();
+  const isEmail = raw.includes('@');
+  const upperUsn = raw.toUpperCase();
+  const lowerEmail = raw.toLowerCase();
+
+  if (USE_POSTGRES) {
+    try {
+      const pgRec = isEmail
+        ? await getStudentAuthByEmailPg(lowerEmail)
+        : await getStudentAuthPg(upperUsn);
+      if (pgRec) return pgRec;
+    } catch (err) {
+      console.error('[AUTH] PG student lookup failed:', err.message);
+    }
+  }
+
+  const db = await readDbAsync();
+  const store = db && db.studentAuth && typeof db.studentAuth === 'object' ? db.studentAuth : {};
+  if (isEmail) {
+    for (const rec of Object.values(store)) {
+      if (rec && String(rec.email || '').toLowerCase() === lowerEmail) return rec;
+    }
+    for (const rec of STUDENT_USERS.values()) {
+      if (rec && String(rec.email || '').toLowerCase() === lowerEmail) return rec;
+    }
+    return null;
+  }
+
+  return store[upperUsn] || STUDENT_USERS.get(upperUsn) || null;
+}
+
 app.post(
   '/api/auth/student/login',
   authLimiter,
   asyncHandler(async (req, res) => {
     const ip = getClientIp(req);
-    const usn = clampString(req.body?.usn, 20).toUpperCase();
+    const rawIdentifier = clampString(
+      req.body?.usn || req.body?.identifier || req.body?.email,
+      160
+    );
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
 
-    if (!usn || !password) {
-      return res.status(400).json({ error: 'USN and password are required.' });
+    if (!rawIdentifier || !password) {
+      return res.status(400).json({ error: 'USN (or email) and password are required.' });
     }
-    if (!isValidUsn(usn)) {
-      return res.status(400).json({ error: 'Invalid USN format.' });
+    const isEmailLogin = rawIdentifier.includes('@');
+    if (isEmailLogin ? !isValidEmail(rawIdentifier) : !isValidUsn(rawIdentifier)) {
+      return res.status(400).json({ error: 'Enter a valid USN or institutional email address.' });
     }
 
-    const rateKey = `student:${ip}:${usn}`;
+    const rateKey = `student:${ip}:${rawIdentifier.toLowerCase()}`;
     const rate = checkLoginRateLimit(rateKey);
     if (!rate.allowed) {
       await executeMutation((db) => {
         appendAuditLog(db, {
-          actor: usn,
+          actor: rawIdentifier,
           role: 'Student',
           action: 'STUDENT_LOGIN_LOCKED_OUT',
           outcome: 'DENIED',
@@ -403,17 +442,7 @@ app.post(
       });
     }
 
-    let studentAuth = null;
-    if (USE_POSTGRES) {
-      try {
-        studentAuth = await getStudentAuthPg(usn);
-      } catch (err) {
-        console.error('[AUTH] PG student lookup failed:', err.message);
-      }
-    }
-    if (!studentAuth) {
-      studentAuth = STUDENT_USERS.get(usn) || null;
-    }
+    const studentAuth = await findStudentAuth(rawIdentifier);
     const passwordOk = studentAuth ? verifyPassword(password, studentAuth.passwordHash) : false;
 
     if (!studentAuth || !passwordOk) {
@@ -421,7 +450,7 @@ app.post(
       const updatedRate = checkLoginRateLimit(rateKey);
       await executeMutation((db) => {
         appendAuditLog(db, {
-          actor: usn,
+          actor: rawIdentifier,
           role: 'Student',
           action: 'STUDENT_LOGIN_FAILED',
           outcome: 'DENIED',
@@ -430,17 +459,18 @@ app.post(
         });
       });
       return res.status(401).json({
-        error: 'Invalid USN or password.',
+        error: 'Invalid USN/email or password.',
         remainingAttempts: updatedRate.remainingAttempts,
       });
     }
 
+    const canonicalUsn = String(studentAuth.usn).toUpperCase();
     clearLoginAttempts(rateKey);
-    const { token, expiresAt } = signToken(studentAuth);
+    const { token, expiresAt } = signToken({ ...studentAuth, usn: canonicalUsn, role: 'Student' });
     const profile = await executeMutation((db) => {
-      const p = getOrCreateStudentProfile(db, usn);
+      const p = getOrCreateStudentProfile(db, canonicalUsn);
       appendAuditLog(db, {
-        actor: usn,
+        actor: canonicalUsn,
         role: 'Student',
         action: 'STUDENT_LOGIN_SUCCESS',
         outcome: 'SUCCESS',
@@ -454,7 +484,7 @@ app.post(
       expiresAt,
       user: {
         role: 'Student',
-        usn: studentAuth.usn,
+        usn: canonicalUsn,
         name: profile?.name || studentAuth.name,
         email: studentAuth.email,
       },
@@ -499,7 +529,7 @@ app.post(
       return res.status(400).json({ error: 'Invalid guardian phone number.' });
     }
 
-    // Check duplicate USN or email in memory & PG
+    // Check duplicate USN or email in memory, persisted db.studentAuth, & PG
     if (STUDENT_USERS.has(usn)) {
       return res.status(409).json({ error: 'An account for this USN already exists. Please sign in.' });
     }
@@ -508,10 +538,23 @@ app.post(
         return res.status(409).json({ error: 'This email address is already registered.' });
       }
     }
+    const existingDb = await readDbAsync();
+    const dbAuthStore =
+      existingDb && existingDb.studentAuth && typeof existingDb.studentAuth === 'object'
+        ? existingDb.studentAuth
+        : {};
+    if (dbAuthStore[usn]) {
+      return res.status(409).json({ error: 'An account for this USN already exists. Please sign in.' });
+    }
+    for (const existing of Object.values(dbAuthStore)) {
+      if (existing && String(existing.email || '').toLowerCase() === email) {
+        return res.status(409).json({ error: 'This email address is already registered.' });
+      }
+    }
     if (USE_POSTGRES) {
-      const existingPg = await getStudentAuthPg(usn);
+      const existingPg = (await getStudentAuthPg(usn)) || (await getStudentAuthByEmailPg(email));
       if (existingPg) {
-        return res.status(409).json({ error: 'An account for this USN already exists. Please sign in.' });
+        return res.status(409).json({ error: 'An account for this USN or email already exists. Please sign in.' });
       }
     }
 
@@ -531,6 +574,11 @@ app.post(
     STUDENT_USERS.set(usn, studentAuth);
 
     const profile = await executeMutation((db) => {
+      if (!db.studentAuth || typeof db.studentAuth !== 'object' || Array.isArray(db.studentAuth)) {
+        db.studentAuth = {};
+      }
+      db.studentAuth[usn] = studentAuth;
+
       if (!db.profiles || typeof db.profiles !== 'object' || Array.isArray(db.profiles)) {
         db.profiles = {};
       }
@@ -612,15 +660,7 @@ app.post(
     }
 
     const usn = req.user.usn;
-    let studentAuth = null;
-    if (USE_POSTGRES) {
-      try {
-        studentAuth = await getStudentAuthPg(usn);
-      } catch (err) {
-        console.error('[AUTH] PG student lookup failed:', err.message);
-      }
-    }
-    if (!studentAuth) studentAuth = STUDENT_USERS.get(usn) || null;
+    const studentAuth = await findStudentAuth(usn);
     if (!studentAuth || !verifyPassword(currentPassword, studentAuth.passwordHash)) {
       await executeMutation((db) => {
         appendAuditLog(db, {
@@ -635,13 +675,17 @@ app.post(
     }
 
     const newHash = hashPassword(newPassword);
-    const updatedAuth = { ...studentAuth, passwordHash: newHash };
+    const updatedAuth = { ...studentAuth, usn, role: 'Student', passwordHash: newHash };
     if (USE_POSTGRES) {
       await upsertStudentAuthPg(updatedAuth);
     }
     STUDENT_USERS.set(usn, updatedAuth);
 
     await executeMutation((db) => {
+      if (!db.studentAuth || typeof db.studentAuth !== 'object' || Array.isArray(db.studentAuth)) {
+        db.studentAuth = {};
+      }
+      db.studentAuth[usn] = updatedAuth;
       appendAuditLog(db, {
         actor: usn,
         role: 'Student',
@@ -671,15 +715,7 @@ app.delete(
     }
 
     const usn = req.user.usn;
-    let studentAuth = null;
-    if (USE_POSTGRES) {
-      try {
-        studentAuth = await getStudentAuthPg(usn);
-      } catch (err) {
-        console.error('[AUTH] PG student lookup failed:', err.message);
-      }
-    }
-    if (!studentAuth) studentAuth = STUDENT_USERS.get(usn) || null;
+    const studentAuth = await findStudentAuth(usn);
     if (!studentAuth || !verifyPassword(currentPassword, studentAuth.passwordHash)) {
       return res.status(401).json({ error: 'Incorrect password. Account deletion cancelled.' });
     }
@@ -690,6 +726,9 @@ app.delete(
     STUDENT_USERS.delete(usn);
 
     await executeMutation((db) => {
+      if (db.studentAuth && db.studentAuth[usn]) {
+        delete db.studentAuth[usn];
+      }
       // Remove personal profile & notifications; anonymize historical audit/gate records for institutional integrity
       if (db.profiles && db.profiles[usn]) {
         delete db.profiles[usn];
@@ -731,28 +770,32 @@ app.delete(
   })
 );
 
-app.get('/api/auth/me', requireAuth, (req, res) => {
-  if (req.user.role === 'Student') {
-    const student = STUDENT_USERS.get(req.user.usn);
-    return res.json({
-      role: 'Student',
-      usn: req.user.usn,
-      name: student?.name || req.user.name,
-      email: student?.email || req.user.email,
+app.get(
+  '/api/auth/me',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    if (req.user.role === 'Student') {
+      const student = await findStudentAuth(req.user.usn);
+      return res.json({
+        role: 'Student',
+        usn: req.user.usn,
+        name: student?.name || req.user.name,
+        email: student?.email || req.user.email,
+        expiresAt: new Date(req.user.exp).toISOString(),
+      });
+    }
+    const user = ADMIN_USERS[req.user.role];
+    if (!user) return res.status(401).json({ error: 'Invalid session role.' });
+    res.json({
+      role: user.role,
+      roleName: user.roleName,
+      adminName: user.adminName,
+      department: user.department,
+      email: user.email,
       expiresAt: new Date(req.user.exp).toISOString(),
     });
-  }
-  const user = ADMIN_USERS[req.user.role];
-  if (!user) return res.status(401).json({ error: 'Invalid session role.' });
-  res.json({
-    role: user.role,
-    roleName: user.roleName,
-    adminName: user.adminName,
-    department: user.department,
-    email: user.email,
-    expiresAt: new Date(req.user.exp).toISOString(),
-  });
-});
+  })
+);
 
 app.post(
   '/api/auth/logout',

@@ -1679,6 +1679,29 @@ export const StorageService = {
     };
   },
 
+  async clearUserCache(): Promise<void> {
+    const keysToClear = [
+      STORAGE_KEYS.PROFILE,
+      STORAGE_KEYS.LEAVES,
+      STORAGE_KEYS.OUTINGS,
+      STORAGE_KEYS.GRIEVANCES,
+      STORAGE_KEYS.MESS_RATINGS,
+      STORAGE_KEYS.NOTIFICATIONS,
+      STORAGE_KEYS.AO_PETITIONS,
+      STORAGE_KEYS.VEHICLE_BOOKINGS,
+    ];
+    await Promise.all(keysToClear.map((k) => SecureStorage.removeItem(k).catch(() => {})));
+  },
+
+  async hydrateSessionProfile(profile: UserProfile | null | undefined, resetCollections = true): Promise<void> {
+    if (resetCollections) {
+      await this.clearUserCache();
+    }
+    if (profile && profile.usn) {
+      await SecureStorage.setItem(STORAGE_KEYS.PROFILE, profile, SchemaValidators.isProfile as any);
+    }
+  },
+
   async getProfile(): Promise<UserProfile> {
     try {
       const serverProfile = await api.getProfile();
@@ -1688,9 +1711,16 @@ export const StorageService = {
       }
       const data = await SecureStorage.getItem<UserProfile>(STORAGE_KEYS.PROFILE, SchemaValidators.isProfile as any);
       if (data) return data;
+      const sessionProfile = SecureSessionService.getCachedStudentProfile();
+      if (sessionProfile && sessionProfile.usn) {
+        await SecureStorage.setItem(STORAGE_KEYS.PROFILE, sessionProfile, SchemaValidators.isProfile as any);
+        return sessionProfile;
+      }
       await SecureStorage.setItem(STORAGE_KEYS.PROFILE, INITIAL_USER_PROFILE, SchemaValidators.isProfile as any);
       return INITIAL_USER_PROFILE;
     } catch {
+      const sessionProfile = SecureSessionService.getCachedStudentProfile();
+      if (sessionProfile && sessionProfile.usn) return sessionProfile;
       return INITIAL_USER_PROFILE;
     }
   },
@@ -1720,18 +1750,22 @@ export const StorageService = {
     try {
       const profile = await this.getProfile();
       const serverLeaves = await api.getLeaves(profile.usn);
-      if (serverLeaves && Array.isArray(serverLeaves) && serverLeaves.length > 0) {
+      if (Array.isArray(serverLeaves)) {
         await SecureStorage.setItem(STORAGE_KEYS.LEAVES, serverLeaves);
         return serverLeaves;
       }
       const storedLeaves = await SecureStorage.getItem<LeaveApplication[]>(STORAGE_KEYS.LEAVES, SchemaValidators.isArray as any);
-      const all: LeaveApplication[] = storedLeaves ?? INITIAL_MY_LEAVES;
-      if (!storedLeaves) {
-        await SecureStorage.setItem(STORAGE_KEYS.LEAVES, INITIAL_MY_LEAVES);
+      if (storedLeaves) {
+        return storedLeaves.filter((l) => l.usn === profile.usn);
       }
-      return all.filter((l) => l.usn === profile.usn);
+      // Never inject dummy leaves for a real authenticated student account
+      if (SecureSessionService.getCachedStudentToken()) {
+        return [];
+      }
+      await SecureStorage.setItem(STORAGE_KEYS.LEAVES, INITIAL_MY_LEAVES);
+      return INITIAL_MY_LEAVES.filter((l) => l.usn === profile.usn);
     } catch {
-      return INITIAL_MY_LEAVES;
+      return SecureSessionService.getCachedStudentToken() ? [] : INITIAL_MY_LEAVES;
     }
   },
 
@@ -1905,6 +1939,11 @@ export const StorageService = {
 
   async getGrievances(): Promise<GrievanceTicket[]> {
     try {
+      const serverGrievances = await api.getGrievances();
+      if (Array.isArray(serverGrievances)) {
+        await SecureStorage.setItem(STORAGE_KEYS.GRIEVANCES, serverGrievances);
+        return serverGrievances;
+      }
       const parsed = await SecureStorage.getItem<GrievanceTicket[]>(STORAGE_KEYS.GRIEVANCES, SchemaValidators.isArray as any);
       if (parsed) {
         let changed = false;
@@ -1921,10 +1960,13 @@ export const StorageService = {
         }
         return cleaned;
       }
+      if (SecureSessionService.getCachedStudentToken()) {
+        return [];
+      }
       await SecureStorage.setItem(STORAGE_KEYS.GRIEVANCES, INITIAL_GRIEVANCES);
       return INITIAL_GRIEVANCES;
     } catch {
-      return INITIAL_GRIEVANCES;
+      return SecureSessionService.getCachedStudentToken() ? [] : INITIAL_GRIEVANCES;
     }
   },
 
@@ -1954,7 +1996,7 @@ export const StorageService = {
   async getMessRatings(): Promise<MessRating[]> {
     try {
       const serverRatings = await api.getMessRatings();
-      if (serverRatings && serverRatings.length > 0) {
+      if (Array.isArray(serverRatings)) {
         await SecureStorage.setItem(STORAGE_KEYS.MESS_RATINGS, serverRatings);
         return serverRatings;
       }
@@ -1965,10 +2007,13 @@ export const StorageService = {
     try {
       const data = await SecureStorage.getItem<any>(STORAGE_KEYS.MESS_RATINGS, SchemaValidators.isArray as any);
       if (data) return data;
+      if (SecureSessionService.getCachedStudentToken()) {
+        return [];
+      }
       await SecureStorage.setItem(STORAGE_KEYS.MESS_RATINGS, INITIAL_MESS_RATINGS);
       return INITIAL_MESS_RATINGS;
     } catch {
-      return INITIAL_MESS_RATINGS;
+      return SecureSessionService.getCachedStudentToken() ? [] : INITIAL_MESS_RATINGS;
     }
   },
 
@@ -2662,16 +2707,19 @@ export const StorageService = {
   async getOutings(): Promise<OutingApplication[]> {
     try {
       const remote = await api.getOutings();
-      if (remote && Array.isArray(remote) && remote.length > 0) {
+      if (Array.isArray(remote)) {
         await SecureStorage.setItem(STORAGE_KEYS.OUTINGS, remote);
         return remote;
       }
       const data = await SecureStorage.getItem<any>(STORAGE_KEYS.OUTINGS, SchemaValidators.isArray as any);
       if (data) return data;
+      if (SecureSessionService.getCachedStudentToken()) {
+        return [];
+      }
       await SecureStorage.setItem(STORAGE_KEYS.OUTINGS, INITIAL_OUTINGS);
       return INITIAL_OUTINGS;
     } catch {
-      return INITIAL_OUTINGS;
+      return SecureSessionService.getCachedStudentToken() ? [] : INITIAL_OUTINGS;
     }
   },
 
@@ -3631,13 +3679,22 @@ export const StorageService = {
   // ==========================================
   async getNotifications(usn?: string): Promise<StudentNotification[]> {
     try {
-      const all: StudentNotification[] = (await SecureStorage.getItem<StudentNotification[]>(STORAGE_KEYS.NOTIFICATIONS, SchemaValidators.isArray as any)) ?? INITIAL_NOTIFICATIONS;
+      const serverNotifs = await api.getNotifications();
+      if (Array.isArray(serverNotifs)) {
+        await SecureStorage.setItem(STORAGE_KEYS.NOTIFICATIONS, serverNotifs);
+        return usn
+          ? serverNotifs.filter((n: StudentNotification) => String(n.usn || '').toUpperCase() === usn.toUpperCase())
+          : serverNotifs;
+      }
+      const stored = await SecureStorage.getItem<StudentNotification[]>(STORAGE_KEYS.NOTIFICATIONS, SchemaValidators.isArray as any);
+      const all: StudentNotification[] =
+        stored ?? (SecureSessionService.getCachedStudentToken() ? [] : INITIAL_NOTIFICATIONS);
       if (usn) {
-        return all.filter((n) => n.usn.toUpperCase() === usn.toUpperCase());
+        return all.filter((n) => String(n.usn || '').toUpperCase() === usn.toUpperCase());
       }
       return all;
     } catch {
-      return INITIAL_NOTIFICATIONS;
+      return SecureSessionService.getCachedStudentToken() ? [] : INITIAL_NOTIFICATIONS;
     }
   },
 
@@ -4174,12 +4231,20 @@ export const StorageService = {
 
   async getVehicleBookings(): Promise<VehicleBooking[]> {
     try {
+      const serverBookings = await api.getVehicleBookings();
+      if (Array.isArray(serverBookings)) {
+        await SecureStorage.setItem(STORAGE_KEYS.VEHICLE_BOOKINGS, serverBookings);
+        return serverBookings;
+      }
       const data = await SecureStorage.getItem<any>(STORAGE_KEYS.VEHICLE_BOOKINGS, SchemaValidators.isArray as any);
       if (data) return data;
+      if (SecureSessionService.getCachedStudentToken()) {
+        return [];
+      }
       await SecureStorage.setItem(STORAGE_KEYS.VEHICLE_BOOKINGS, INITIAL_VEHICLE_BOOKINGS);
       return INITIAL_VEHICLE_BOOKINGS;
     } catch {
-      return INITIAL_VEHICLE_BOOKINGS;
+      return SecureSessionService.getCachedStudentToken() ? [] : INITIAL_VEHICLE_BOOKINGS;
     }
   },
 
@@ -4377,7 +4442,7 @@ export const StorageService = {
   async getAoPetitions(usn?: string): Promise<AoStudentPetition[]> {
     try {
       const serverPetitions = await api.getAoPetitions(usn).catch(() => null);
-      if (serverPetitions && Array.isArray(serverPetitions) && serverPetitions.length > 0) {
+      if (Array.isArray(serverPetitions)) {
         await SecureStorage.setItem(STORAGE_KEYS.AO_PETITIONS, serverPetitions);
         return serverPetitions;
       }
@@ -4385,6 +4450,8 @@ export const StorageService = {
       let list: AoStudentPetition[] = [];
       if (stored) {
         list = stored;
+      } else if (SecureSessionService.getCachedStudentToken()) {
+        return [];
       } else {
         list = INITIAL_AO_PETITIONS;
         await SecureStorage.setItem(STORAGE_KEYS.AO_PETITIONS, list);
@@ -4395,7 +4462,7 @@ export const StorageService = {
       return list;
     } catch (e) {
       console.warn('getAoPetitions error:', e);
-      return INITIAL_AO_PETITIONS;
+      return SecureSessionService.getCachedStudentToken() ? [] : INITIAL_AO_PETITIONS;
     }
   },
 
