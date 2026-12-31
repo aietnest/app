@@ -61,11 +61,17 @@ export const StudentLoginScreen: React.FC<StudentLoginScreenProps> = ({
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
   const [serverUnreachable, setServerUnreachable] = useState(false);
+  const [deviceLocked, setDeviceLocked] = useState(false);
+  const [resetReason, setResetReason] = useState('Changed phone / switched device');
+  const [resetBusy, setResetBusy] = useState(false);
+  const [resetNotice, setResetNotice] = useState('');
 
   const switchMode = (next: 'login' | 'register') => {
     setMode(next);
     setError('');
     setServerUnreachable(false);
+    setDeviceLocked(false);
+    setResetNotice('');
   };
 
   const handleSubmit = async () => {
@@ -124,13 +130,42 @@ export const StudentLoginScreen: React.FC<StudentLoginScreenProps> = ({
         if (result.status === 0) {
           setServerUnreachable(true);
         }
+        if (result.code === 'DEVICE_LOCKED') {
+          setDeviceLocked(true);
+        } else {
+          setDeviceLocked(false);
+        }
         setError(result.error || 'Authentication failed. Please check your credentials.');
         return;
       }
 
+      setDeviceLocked(false);
+      setResetNotice('');
       onAuthenticated(result.data);
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const handleRequestDeviceReset = async () => {
+    setResetNotice('');
+    setResetBusy(true);
+    try {
+      const rawInput = usn.trim();
+      const identifier = rawInput.includes('@') ? rawInput.toLowerCase() : rawInput.toUpperCase();
+      const res = await api.requestDeviceReset({
+        identifier,
+        password,
+        reason: resetReason.trim() || 'Student requested device change',
+      });
+      if (!res.ok) {
+        setError(res.error || 'Could not submit device reset request.');
+        return;
+      }
+      setError('');
+      setResetNotice(res.data?.message || 'Request submitted to Admin (AO/Warden).');
+    } finally {
+      setResetBusy(false);
     }
   };
 
@@ -327,6 +362,38 @@ export const StudentLoginScreen: React.FC<StudentLoginScreenProps> = ({
               <View style={styles.errorBox}>
                 <AlertCircle size={15} color="#DC2626" />
                 <Text style={styles.errorText}>{error}</Text>
+              </View>
+            )}
+
+            {!!resetNotice && (
+              <View style={[styles.errorBox, { backgroundColor: '#ECFDF5', borderColor: '#A7F3D0' }]}>
+                <CheckCircle2 size={15} color="#059669" />
+                <Text style={[styles.errorText, { color: '#065F46' }]}>{resetNotice}</Text>
+              </View>
+            )}
+
+            {deviceLocked && mode === 'login' && (
+              <View style={{ marginTop: 10, padding: 12, borderRadius: 10, backgroundColor: '#FFFBEB', borderWidth: 1, borderColor: '#FDE68A' }}>
+                <Text style={{ fontSize: 12, fontWeight: '700', color: '#92400E', marginBottom: 6 }}>
+                  Need to switch to this device?
+                </Text>
+                <TextInput
+                  style={[styles.input, { backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#FCD34D', borderRadius: 8, paddingHorizontal: 10, height: 38, marginBottom: 8 }]}
+                  value={resetReason}
+                  onChangeText={setResetReason}
+                  placeholder="Reason (e.g. Lost phone / new device)"
+                  placeholderTextColor="#94A3B8"
+                />
+                <TouchableOpacity
+                  style={{ backgroundColor: '#D97706', borderRadius: 8, paddingVertical: 10, alignItems: 'center', opacity: resetBusy ? 0.7 : 1 }}
+                  disabled={resetBusy}
+                  onPress={handleRequestDeviceReset}
+                  activeOpacity={0.85}
+                >
+                  <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '800' }}>
+                    {resetBusy ? 'Sending Request...' : 'Request Device Change from Admin'}
+                  </Text>
+                </TouchableOpacity>
               </View>
             )}
 

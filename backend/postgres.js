@@ -156,6 +156,7 @@ async function readSnapshot(client) {
     gateLogsRes,
     vehicleRes,
     auditRes,
+    resetReqsRes,
   ] = await Promise.all([
     q.query('SELECT * FROM profiles ORDER BY usn ASC'),
     q.query('SELECT * FROM students ORDER BY usn ASC'),
@@ -171,6 +172,7 @@ async function readSnapshot(client) {
     q.query('SELECT * FROM gate_logs ORDER BY created_at DESC'),
     q.query('SELECT * FROM vehicle_bookings ORDER BY created_at DESC'),
     q.query('SELECT * FROM audit_logs ORDER BY timestamp DESC LIMIT 500'),
+    q.query("SELECT value FROM app_state WHERE key = 'device_reset_requests' LIMIT 1"),
   ]);
 
   const profiles = {};
@@ -420,6 +422,10 @@ async function readSnapshot(client) {
       ip: r.ip || undefined,
       details: r.details || undefined,
     })),
+    deviceResetRequests:
+      resetReqsRes.rows.length > 0 && Array.isArray(resetReqsRes.rows[0].value)
+        ? resetReqsRes.rows[0].value
+        : [],
   };
 }
 
@@ -902,6 +908,16 @@ async function writeSnapshot(client, data) {
         a.ip || null,
         a.details || null,
       ]
+    );
+  }
+
+  // 15. Device Reset Requests (stored cleanly in app_state JSONB)
+  if (Array.isArray(data.deviceResetRequests)) {
+    await client.query(
+      `INSERT INTO app_state (key, value, updated_at)
+       VALUES ('device_reset_requests', $1::jsonb, NOW())
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+      [JSON.stringify(data.deviceResetRequests)]
     );
   }
 }

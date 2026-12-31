@@ -205,6 +205,7 @@ function signToken(user) {
     role: user.role,
     name: isStudent ? user.name : user.adminName,
     ...(isStudent ? { usn: String(user.usn).toUpperCase() } : {}),
+    ...(isStudent && user.deviceId ? { deviceId: String(user.deviceId).slice(0, 120) } : {}),
     jti: crypto.randomBytes(16).toString('hex'),
     iat: now,
     exp: now + ttl,

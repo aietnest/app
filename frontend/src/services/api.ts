@@ -1,6 +1,7 @@
 import { Platform, NativeModules } from 'react-native';
 import { SecureSessionService, AdminSession, StudentSession } from './secureSession';
 import { SyncQueueService, FlushResult } from './syncQueue';
+import { getDeviceId, getDeviceModel } from './deviceId';
 import { AdminRole } from '../types';
 
 function isLocalDevHost(url: string): boolean {
@@ -58,6 +59,7 @@ export interface ApiResult<T> {
   ok: boolean;
   data?: T;
   error?: string;
+  code?: string;
   status?: number;
 }
 
@@ -250,6 +252,7 @@ class ApiClient {
         return {
           ok: false,
           status: response.status,
+          code: payload?.code,
           error: payload?.error || `Request failed (${response.status}).`,
         };
       }
@@ -320,11 +323,12 @@ class ApiClient {
   // STUDENT AUTHENTICATION & ACCOUNT LIFECYCLE
   // =========================================================
   async studentLogin(usn: string, password: string): Promise<ApiResult<StudentSession>> {
+    const [deviceId, deviceModel] = await Promise.all([getDeviceId(), Promise.resolve(getDeviceModel())]);
     const result = await this.requestStrict<StudentSession>(
       '/auth/student/login',
       {
         method: 'POST',
-        body: JSON.stringify({ usn, password }),
+        body: JSON.stringify({ usn, password, deviceId, deviceModel }),
       },
       'none'
     );
@@ -345,11 +349,12 @@ class ApiClient {
     contactNumber?: string;
     guardianContact?: string;
   }): Promise<ApiResult<StudentSession>> {
+    const [deviceId, deviceModel] = await Promise.all([getDeviceId(), Promise.resolve(getDeviceModel())]);
     const result = await this.requestStrict<StudentSession>(
       '/auth/student/register',
       {
         method: 'POST',
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ ...payload, deviceId, deviceModel }),
       },
       'none'
     );
@@ -357,6 +362,63 @@ class ApiClient {
       await SecureSessionService.saveStudentSession(result.data);
     }
     return result;
+  }
+
+  async requestDeviceReset(params: {
+    identifier?: string;
+    password?: string;
+    reason?: string;
+  }): Promise<ApiResult<{ success: boolean; message: string; request?: any }>> {
+    const [deviceId, deviceModel] = await Promise.all([getDeviceId(), Promise.resolve(getDeviceModel())]);
+    const useToken = Boolean(SecureSessionService.getCachedStudentToken()) && !params.password;
+    return this.requestStrict(
+      '/auth/student/request-device-reset',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          usn: params.identifier,
+          password: params.password,
+          reason: params.reason || 'Student requested device change',
+          deviceId,
+          deviceModel,
+        }),
+      },
+      useToken ? 'student' : 'none'
+    );
+  }
+
+  async getDeviceResetRequests() {
+    return this.request<any[]>('/admin/device-resets', {}, 'admin');
+  }
+
+  async approveDeviceReset(id: string, remarks?: string) {
+    return this.requestStrict<{ success: boolean; request: any }>(
+      `/admin/device-resets/${encodeURIComponent(id)}/approve`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ remarks }),
+      },
+      'admin'
+    );
+  }
+
+  async rejectDeviceReset(id: string, remarks?: string) {
+    return this.requestStrict<{ success: boolean; request: any }>(
+      `/admin/device-resets/${encodeURIComponent(id)}/reject`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ remarks }),
+      },
+      'admin'
+    );
+  }
+
+  async adminResetStudentDevice(usn: string) {
+    return this.requestStrict<{ success: boolean; message: string }>(
+      `/admin/students/${encodeURIComponent(usn)}/reset-device`,
+      { method: 'POST' },
+      'admin'
+    );
   }
 
   async verifyStudentSession(): Promise<ApiResult<StudentSession['user'] & { expiresAt: string }>> {
@@ -374,20 +436,12 @@ class ApiClient {
     );
   }
 
-  async studentDeleteAccount(currentPassword: string): Promise<ApiResult<{ success: boolean; message: string }>> {
-    const result = await this.requestStrict<{ success: boolean; message: string }>(
-      '/auth/student/account',
-      {
-        method: 'DELETE',
-        body: JSON.stringify({ currentPassword }),
-      },
-      'student'
+  async adminDeleteStudentAccount(usn: string): Promise<ApiResult<{ success: boolean; message: string }>> {
+    return this.requestStrict<{ success: boolean; message: string }>(
+      `/admin/students/${encodeURIComponent(usn)}`,
+      { method: 'DELETE' },
+      'admin'
     );
-    if (result.ok) {
-      await SecureSessionService.clearStudentSession();
-      await SyncQueueService.clear();
-    }
-    return result;
   }
 
   async studentLogout(): Promise<void> {

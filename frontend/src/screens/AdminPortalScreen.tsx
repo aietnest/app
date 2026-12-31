@@ -211,7 +211,10 @@ export const AdminPortalScreen: React.FC<{ navigation: any }> = ({ navigation })
   const [wardenTab, setWardenTab] = useState<'leaves' | 'health' | 'mess' | 'performance'>('leaves');
   const [swoTab, setSwoTab] = useState<'leaves' | 'issues' | 'curfew' | 'performance'>('leaves');
   const [hodTab, setHodTab] = useState<'leaves' | 'academics' | 'performance'>('leaves');
-  const [aoTab, setAoTab] = useState<'directory' | 'latecomers' | 'passes' | 'feed' | 'performance'>('directory');
+  const [aoTab, setAoTab] = useState<'directory' | 'latecomers' | 'passes' | 'devices' | 'feed' | 'performance'>('directory');
+  const [deviceResetRequests, setDeviceResetRequests] = useState<any[]>([]);
+  const [directResetUsn, setDirectResetUsn] = useState('');
+  const [deviceResetBusy, setDeviceResetBusy] = useState(false);
 
   // Room Allotment Execution State (Warden)
   const [showRoomAllotModal, setShowRoomAllotModal] = useState(false);
@@ -319,7 +322,7 @@ export const AdminPortalScreen: React.FC<{ navigation: any }> = ({ navigation })
         return;
       }
 
-      const [leaves, grievances, ratings, stdList, logs, health, feed, acads, blocked, petitions] =
+      const [leaves, grievances, ratings, stdList, logs, health, feed, acads, blocked, petitions, resets] =
         await Promise.all([
           StorageService.getAllLeavesAdmin(),
           StorageService.getAllGrievancesAdmin(),
@@ -331,6 +334,9 @@ export const AdminPortalScreen: React.FC<{ navigation: any }> = ({ navigation })
           StorageService.getAcademics(),
           StorageService.getBlockedOutingStudents(),
           StorageService.getAoPetitions(),
+          authenticatedRole === 'AO' || authenticatedRole === 'Warden'
+            ? api.getDeviceResetRequests()
+            : Promise.resolve([]),
         ]);
 
       setAllLeaves(leaves);
@@ -343,6 +349,7 @@ export const AdminPortalScreen: React.FC<{ navigation: any }> = ({ navigation })
       setAcademics(acads);
       setBlockedStudents(blocked);
       setAoPetitions(petitions);
+      setDeviceResetRequests(Array.isArray(resets) ? resets : []);
     } catch (err) {
       console.warn('Admin load error', err);
     } finally {
@@ -1550,6 +1557,144 @@ Official signed allotment record has been certified.`
                 </View>
               </View>
             )}
+
+
+            {/* AO: Device Reset Requests & Direct Unlock */}
+            {aoTab === 'devices' && (
+              <View style={styles.cardsList}>
+                <View style={styles.formCard}>
+                  <Text style={styles.formTitle}>Direct Device Reset (By USN)</Text>
+                  <Text style={styles.fieldLabel}>
+                    Clear a student&apos;s locked device immediately so they can log in on a new phone.
+                  </Text>
+                  <TextInput
+                    style={styles.formInput}
+                    value={directResetUsn}
+                    onChangeText={(t) => setDirectResetUsn(t.toUpperCase())}
+                    placeholder="e.g. 4AL234IS005"
+                    autoCapitalize="characters"
+                  />
+                  <TouchableOpacity
+                    style={[styles.primaryLoginBtn, { backgroundColor: '#4F46E5', marginTop: 10, opacity: deviceResetBusy ? 0.7 : 1 }]}
+                    disabled={deviceResetBusy}
+                    onPress={async () => {
+                      const clean = directResetUsn.trim().toUpperCase();
+                      if (!/^[A-Z0-9]{6,20}$/.test(clean)) {
+                        Alert.alert('Invalid USN', 'Enter a valid student USN.');
+                        return;
+                      }
+                      setDeviceResetBusy(true);
+                      try {
+                        const res = await api.adminResetStudentDevice(clean);
+                        if (!res.ok) {
+                          Alert.alert('Reset Failed', res.error || 'Could not reset device.');
+                          return;
+                        }
+                        setDirectResetUsn('');
+                        await loadAdminData();
+                        Alert.alert('Device Unlocked', res.data?.message || `Device cleared for ${clean}.`);
+                      } finally {
+                        setDeviceResetBusy(false);
+                      }
+                    }}
+                  >
+                    <Text style={styles.primaryLoginBtnText}>
+                      {deviceResetBusy ? 'Unlocking...' : 'Reset Student Device'}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+
+                <View style={[styles.formCard, { marginTop: 12 }]}>
+                  <Text style={styles.formTitle}>Device Change Requests ({deviceResetRequests.length})</Text>
+                  {deviceResetRequests.length === 0 ? (
+                    <Text style={styles.fieldLabel}>No device change requests right now.</Text>
+                  ) : (
+                    deviceResetRequests.map((reqItem) => (
+                      <View
+                        key={reqItem.id}
+                        style={{
+                          borderTopWidth: 1,
+                          borderTopColor: '#E2E8F0',
+                          paddingVertical: 12,
+                          gap: 6,
+                        }}
+                      >
+                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <Text style={{ fontSize: 13, fontWeight: '800', color: '#0F172A' }}>
+                            {reqItem.studentName || reqItem.usn} ({reqItem.usn})
+                          </Text>
+                          <View
+                            style={{
+                              paddingHorizontal: 8,
+                              paddingVertical: 3,
+                              borderRadius: 6,
+                              backgroundColor:
+                                reqItem.status === 'Approved'
+                                  ? '#DCFCE7'
+                                  : reqItem.status === 'Rejected'
+                                  ? '#FEE2E2'
+                                  : '#FEF3C7',
+                            }}
+                          >
+                            <Text
+                              style={{
+                                fontSize: 10,
+                                fontWeight: '800',
+                                color:
+                                  reqItem.status === 'Approved'
+                                    ? '#166534'
+                                    : reqItem.status === 'Rejected'
+                                    ? '#991B1B'
+                                    : '#92400E',
+                              }}
+                            >
+                              {reqItem.status}
+                            </Text>
+                          </View>
+                        </View>
+                        <Text style={{ fontSize: 11, color: '#475569' }}>
+                          Current: {reqItem.currentDeviceModel || 'Unknown'} → Requested: {reqItem.requestedDeviceModel || 'New Device'}
+                        </Text>
+                        <Text style={{ fontSize: 11, color: '#64748B' }}>
+                          Reason: {reqItem.reason}
+                        </Text>
+                        {reqItem.status === 'Pending' && (
+                          <View style={{ flexDirection: 'row', gap: 10, marginTop: 4 }}>
+                            <TouchableOpacity
+                              style={{ flex: 1, backgroundColor: '#059669', borderRadius: 8, paddingVertical: 9, alignItems: 'center' }}
+                              onPress={async () => {
+                                const res = await api.approveDeviceReset(reqItem.id);
+                                if (!res.ok) {
+                                  Alert.alert('Error', res.error || 'Could not approve request.');
+                                  return;
+                                }
+                                await loadAdminData();
+                                Alert.alert('Approved', `Device unlocked for ${reqItem.usn}. They can now sign in on their new device.`);
+                              }}
+                            >
+                              <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '800' }}>Approve Reset</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                              style={{ flex: 1, backgroundColor: '#DC2626', borderRadius: 8, paddingVertical: 9, alignItems: 'center' }}
+                              onPress={async () => {
+                                const res = await api.rejectDeviceReset(reqItem.id);
+                                if (!res.ok) {
+                                  Alert.alert('Error', res.error || 'Could not reject request.');
+                                  return;
+                                }
+                                await loadAdminData();
+                              }}
+                            >
+                              <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '800' }}>Reject</Text>
+                            </TouchableOpacity>
+                          </View>
+                        )}
+                      </View>
+                    ))
+                  )}
+                </View>
+              </View>
+            )}
           </View>
         )}
 
@@ -1810,6 +1955,144 @@ Official signed allotment record has been certified.`
                 </View>
               </View>
             )}
+
+
+            {/* AO: Device Reset Requests & Direct Unlock */}
+            {aoTab === 'devices' && (
+              <View style={styles.cardsList}>
+                <View style={styles.formCard}>
+                  <Text style={styles.formTitle}>Direct Device Reset (By USN)</Text>
+                  <Text style={styles.fieldLabel}>
+                    Clear a student&apos;s locked device immediately so they can log in on a new phone.
+                  </Text>
+                  <TextInput
+                    style={styles.formInput}
+                    value={directResetUsn}
+                    onChangeText={(t) => setDirectResetUsn(t.toUpperCase())}
+                    placeholder="e.g. 4AL234IS005"
+                    autoCapitalize="characters"
+                  />
+                  <TouchableOpacity
+                    style={[styles.primaryLoginBtn, { backgroundColor: '#4F46E5', marginTop: 10, opacity: deviceResetBusy ? 0.7 : 1 }]}
+                    disabled={deviceResetBusy}
+                    onPress={async () => {
+                      const clean = directResetUsn.trim().toUpperCase();
+                      if (!/^[A-Z0-9]{6,20}$/.test(clean)) {
+                        Alert.alert('Invalid USN', 'Enter a valid student USN.');
+                        return;
+                      }
+                      setDeviceResetBusy(true);
+                      try {
+                        const res = await api.adminResetStudentDevice(clean);
+                        if (!res.ok) {
+                          Alert.alert('Reset Failed', res.error || 'Could not reset device.');
+                          return;
+                        }
+                        setDirectResetUsn('');
+                        await loadAdminData();
+                        Alert.alert('Device Unlocked', res.data?.message || `Device cleared for ${clean}.`);
+                      } finally {
+                        setDeviceResetBusy(false);
+                      }
+                    }}
+                  >
+                    <Text style={styles.primaryLoginBtnText}>
+                      {deviceResetBusy ? 'Unlocking...' : 'Reset Student Device'}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+
+                <View style={[styles.formCard, { marginTop: 12 }]}>
+                  <Text style={styles.formTitle}>Device Change Requests ({deviceResetRequests.length})</Text>
+                  {deviceResetRequests.length === 0 ? (
+                    <Text style={styles.fieldLabel}>No device change requests right now.</Text>
+                  ) : (
+                    deviceResetRequests.map((reqItem) => (
+                      <View
+                        key={reqItem.id}
+                        style={{
+                          borderTopWidth: 1,
+                          borderTopColor: '#E2E8F0',
+                          paddingVertical: 12,
+                          gap: 6,
+                        }}
+                      >
+                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <Text style={{ fontSize: 13, fontWeight: '800', color: '#0F172A' }}>
+                            {reqItem.studentName || reqItem.usn} ({reqItem.usn})
+                          </Text>
+                          <View
+                            style={{
+                              paddingHorizontal: 8,
+                              paddingVertical: 3,
+                              borderRadius: 6,
+                              backgroundColor:
+                                reqItem.status === 'Approved'
+                                  ? '#DCFCE7'
+                                  : reqItem.status === 'Rejected'
+                                  ? '#FEE2E2'
+                                  : '#FEF3C7',
+                            }}
+                          >
+                            <Text
+                              style={{
+                                fontSize: 10,
+                                fontWeight: '800',
+                                color:
+                                  reqItem.status === 'Approved'
+                                    ? '#166534'
+                                    : reqItem.status === 'Rejected'
+                                    ? '#991B1B'
+                                    : '#92400E',
+                              }}
+                            >
+                              {reqItem.status}
+                            </Text>
+                          </View>
+                        </View>
+                        <Text style={{ fontSize: 11, color: '#475569' }}>
+                          Current: {reqItem.currentDeviceModel || 'Unknown'} → Requested: {reqItem.requestedDeviceModel || 'New Device'}
+                        </Text>
+                        <Text style={{ fontSize: 11, color: '#64748B' }}>
+                          Reason: {reqItem.reason}
+                        </Text>
+                        {reqItem.status === 'Pending' && (
+                          <View style={{ flexDirection: 'row', gap: 10, marginTop: 4 }}>
+                            <TouchableOpacity
+                              style={{ flex: 1, backgroundColor: '#059669', borderRadius: 8, paddingVertical: 9, alignItems: 'center' }}
+                              onPress={async () => {
+                                const res = await api.approveDeviceReset(reqItem.id);
+                                if (!res.ok) {
+                                  Alert.alert('Error', res.error || 'Could not approve request.');
+                                  return;
+                                }
+                                await loadAdminData();
+                                Alert.alert('Approved', `Device unlocked for ${reqItem.usn}. They can now sign in on their new device.`);
+                              }}
+                            >
+                              <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '800' }}>Approve Reset</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                              style={{ flex: 1, backgroundColor: '#DC2626', borderRadius: 8, paddingVertical: 9, alignItems: 'center' }}
+                              onPress={async () => {
+                                const res = await api.rejectDeviceReset(reqItem.id);
+                                if (!res.ok) {
+                                  Alert.alert('Error', res.error || 'Could not reject request.');
+                                  return;
+                                }
+                                await loadAdminData();
+                              }}
+                            >
+                              <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '800' }}>Reject</Text>
+                            </TouchableOpacity>
+                          </View>
+                        )}
+                      </View>
+                    ))
+                  )}
+                </View>
+              </View>
+            )}
           </View>
         )}
 
@@ -2019,6 +2302,144 @@ Official signed allotment record has been certified.`
                 </View>
               </View>
             )}
+
+
+            {/* AO: Device Reset Requests & Direct Unlock */}
+            {aoTab === 'devices' && (
+              <View style={styles.cardsList}>
+                <View style={styles.formCard}>
+                  <Text style={styles.formTitle}>Direct Device Reset (By USN)</Text>
+                  <Text style={styles.fieldLabel}>
+                    Clear a student&apos;s locked device immediately so they can log in on a new phone.
+                  </Text>
+                  <TextInput
+                    style={styles.formInput}
+                    value={directResetUsn}
+                    onChangeText={(t) => setDirectResetUsn(t.toUpperCase())}
+                    placeholder="e.g. 4AL234IS005"
+                    autoCapitalize="characters"
+                  />
+                  <TouchableOpacity
+                    style={[styles.primaryLoginBtn, { backgroundColor: '#4F46E5', marginTop: 10, opacity: deviceResetBusy ? 0.7 : 1 }]}
+                    disabled={deviceResetBusy}
+                    onPress={async () => {
+                      const clean = directResetUsn.trim().toUpperCase();
+                      if (!/^[A-Z0-9]{6,20}$/.test(clean)) {
+                        Alert.alert('Invalid USN', 'Enter a valid student USN.');
+                        return;
+                      }
+                      setDeviceResetBusy(true);
+                      try {
+                        const res = await api.adminResetStudentDevice(clean);
+                        if (!res.ok) {
+                          Alert.alert('Reset Failed', res.error || 'Could not reset device.');
+                          return;
+                        }
+                        setDirectResetUsn('');
+                        await loadAdminData();
+                        Alert.alert('Device Unlocked', res.data?.message || `Device cleared for ${clean}.`);
+                      } finally {
+                        setDeviceResetBusy(false);
+                      }
+                    }}
+                  >
+                    <Text style={styles.primaryLoginBtnText}>
+                      {deviceResetBusy ? 'Unlocking...' : 'Reset Student Device'}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+
+                <View style={[styles.formCard, { marginTop: 12 }]}>
+                  <Text style={styles.formTitle}>Device Change Requests ({deviceResetRequests.length})</Text>
+                  {deviceResetRequests.length === 0 ? (
+                    <Text style={styles.fieldLabel}>No device change requests right now.</Text>
+                  ) : (
+                    deviceResetRequests.map((reqItem) => (
+                      <View
+                        key={reqItem.id}
+                        style={{
+                          borderTopWidth: 1,
+                          borderTopColor: '#E2E8F0',
+                          paddingVertical: 12,
+                          gap: 6,
+                        }}
+                      >
+                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <Text style={{ fontSize: 13, fontWeight: '800', color: '#0F172A' }}>
+                            {reqItem.studentName || reqItem.usn} ({reqItem.usn})
+                          </Text>
+                          <View
+                            style={{
+                              paddingHorizontal: 8,
+                              paddingVertical: 3,
+                              borderRadius: 6,
+                              backgroundColor:
+                                reqItem.status === 'Approved'
+                                  ? '#DCFCE7'
+                                  : reqItem.status === 'Rejected'
+                                  ? '#FEE2E2'
+                                  : '#FEF3C7',
+                            }}
+                          >
+                            <Text
+                              style={{
+                                fontSize: 10,
+                                fontWeight: '800',
+                                color:
+                                  reqItem.status === 'Approved'
+                                    ? '#166534'
+                                    : reqItem.status === 'Rejected'
+                                    ? '#991B1B'
+                                    : '#92400E',
+                              }}
+                            >
+                              {reqItem.status}
+                            </Text>
+                          </View>
+                        </View>
+                        <Text style={{ fontSize: 11, color: '#475569' }}>
+                          Current: {reqItem.currentDeviceModel || 'Unknown'} → Requested: {reqItem.requestedDeviceModel || 'New Device'}
+                        </Text>
+                        <Text style={{ fontSize: 11, color: '#64748B' }}>
+                          Reason: {reqItem.reason}
+                        </Text>
+                        {reqItem.status === 'Pending' && (
+                          <View style={{ flexDirection: 'row', gap: 10, marginTop: 4 }}>
+                            <TouchableOpacity
+                              style={{ flex: 1, backgroundColor: '#059669', borderRadius: 8, paddingVertical: 9, alignItems: 'center' }}
+                              onPress={async () => {
+                                const res = await api.approveDeviceReset(reqItem.id);
+                                if (!res.ok) {
+                                  Alert.alert('Error', res.error || 'Could not approve request.');
+                                  return;
+                                }
+                                await loadAdminData();
+                                Alert.alert('Approved', `Device unlocked for ${reqItem.usn}. They can now sign in on their new device.`);
+                              }}
+                            >
+                              <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '800' }}>Approve Reset</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                              style={{ flex: 1, backgroundColor: '#DC2626', borderRadius: 8, paddingVertical: 9, alignItems: 'center' }}
+                              onPress={async () => {
+                                const res = await api.rejectDeviceReset(reqItem.id);
+                                if (!res.ok) {
+                                  Alert.alert('Error', res.error || 'Could not reject request.');
+                                  return;
+                                }
+                                await loadAdminData();
+                              }}
+                            >
+                              <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '800' }}>Reject</Text>
+                            </TouchableOpacity>
+                          </View>
+                        )}
+                      </View>
+                    ))
+                  )}
+                </View>
+              </View>
+            )}
           </View>
         )}
 
@@ -2055,6 +2476,14 @@ Official signed allotment record has been certified.`
               >
                 <Text style={[styles.subTabItemText, aoTab === 'passes' && styles.subTabItemTextActive]}>
                   Issue Passes
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.subTabItem, aoTab === 'devices' && styles.subTabItemActive]}
+                onPress={() => setAoTab('devices')}
+              >
+                <Text style={[styles.subTabItemText, aoTab === 'devices' && styles.subTabItemTextActive]}>
+                  Devices ({deviceResetRequests.filter((r) => r.status === 'Pending').length})
                 </Text>
               </TouchableOpacity>
               <TouchableOpacity
@@ -2731,6 +3160,143 @@ Official signed allotment record has been certified.`
                       <Text style={styles.perfMetricVal}>{activityFeed.length} Events Real-Time</Text>
                     </View>
                   </View>
+                </View>
+              </View>
+            )}
+
+            {/* AO: Device Reset Requests & Direct Unlock */}
+            {aoTab === 'devices' && (
+              <View style={styles.cardsList}>
+                <View style={styles.formCard}>
+                  <Text style={styles.formTitle}>Direct Device Reset (By USN)</Text>
+                  <Text style={styles.fieldLabel}>
+                    Clear a student&apos;s locked device immediately so they can log in on a new phone.
+                  </Text>
+                  <TextInput
+                    style={styles.formInput}
+                    value={directResetUsn}
+                    onChangeText={(t) => setDirectResetUsn(t.toUpperCase())}
+                    placeholder="e.g. 4AL234IS005"
+                    autoCapitalize="characters"
+                  />
+                  <TouchableOpacity
+                    style={[styles.primaryLoginBtn, { backgroundColor: '#4F46E5', marginTop: 10, opacity: deviceResetBusy ? 0.7 : 1 }]}
+                    disabled={deviceResetBusy}
+                    onPress={async () => {
+                      const clean = directResetUsn.trim().toUpperCase();
+                      if (!/^[A-Z0-9]{6,20}$/.test(clean)) {
+                        Alert.alert('Invalid USN', 'Enter a valid student USN.');
+                        return;
+                      }
+                      setDeviceResetBusy(true);
+                      try {
+                        const res = await api.adminResetStudentDevice(clean);
+                        if (!res.ok) {
+                          Alert.alert('Reset Failed', res.error || 'Could not reset device.');
+                          return;
+                        }
+                        setDirectResetUsn('');
+                        await loadAdminData();
+                        Alert.alert('Device Unlocked', res.data?.message || `Device cleared for ${clean}.`);
+                      } finally {
+                        setDeviceResetBusy(false);
+                      }
+                    }}
+                  >
+                    <Text style={styles.primaryLoginBtnText}>
+                      {deviceResetBusy ? 'Unlocking...' : 'Reset Student Device'}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+
+                <View style={[styles.formCard, { marginTop: 12 }]}>
+                  <Text style={styles.formTitle}>Device Change Requests ({deviceResetRequests.length})</Text>
+                  {deviceResetRequests.length === 0 ? (
+                    <Text style={styles.fieldLabel}>No device change requests right now.</Text>
+                  ) : (
+                    deviceResetRequests.map((reqItem) => (
+                      <View
+                        key={reqItem.id}
+                        style={{
+                          borderTopWidth: 1,
+                          borderTopColor: '#E2E8F0',
+                          paddingVertical: 12,
+                          gap: 6,
+                        }}
+                      >
+                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <Text style={{ fontSize: 13, fontWeight: '800', color: '#0F172A' }}>
+                            {reqItem.studentName || reqItem.usn} ({reqItem.usn})
+                          </Text>
+                          <View
+                            style={{
+                              paddingHorizontal: 8,
+                              paddingVertical: 3,
+                              borderRadius: 6,
+                              backgroundColor:
+                                reqItem.status === 'Approved'
+                                  ? '#DCFCE7'
+                                  : reqItem.status === 'Rejected'
+                                  ? '#FEE2E2'
+                                  : '#FEF3C7',
+                            }}
+                          >
+                            <Text
+                              style={{
+                                fontSize: 10,
+                                fontWeight: '800',
+                                color:
+                                  reqItem.status === 'Approved'
+                                    ? '#166534'
+                                    : reqItem.status === 'Rejected'
+                                    ? '#991B1B'
+                                    : '#92400E',
+                              }}
+                            >
+                              {reqItem.status}
+                            </Text>
+                          </View>
+                        </View>
+                        <Text style={{ fontSize: 11, color: '#475569' }}>
+                          Current: {reqItem.currentDeviceModel || 'Unknown'} → Requested: {reqItem.requestedDeviceModel || 'New Device'}
+                        </Text>
+                        <Text style={{ fontSize: 11, color: '#64748B' }}>
+                          Reason: {reqItem.reason}
+                        </Text>
+                        {reqItem.status === 'Pending' && (
+                          <View style={{ flexDirection: 'row', gap: 10, marginTop: 4 }}>
+                            <TouchableOpacity
+                              style={{ flex: 1, backgroundColor: '#059669', borderRadius: 8, paddingVertical: 9, alignItems: 'center' }}
+                              onPress={async () => {
+                                const res = await api.approveDeviceReset(reqItem.id);
+                                if (!res.ok) {
+                                  Alert.alert('Error', res.error || 'Could not approve request.');
+                                  return;
+                                }
+                                await loadAdminData();
+                                Alert.alert('Approved', `Device unlocked for ${reqItem.usn}. They can now sign in on their new device.`);
+                              }}
+                            >
+                              <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '800' }}>Approve Reset</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                              style={{ flex: 1, backgroundColor: '#DC2626', borderRadius: 8, paddingVertical: 9, alignItems: 'center' }}
+                              onPress={async () => {
+                                const res = await api.rejectDeviceReset(reqItem.id);
+                                if (!res.ok) {
+                                  Alert.alert('Error', res.error || 'Could not reject request.');
+                                  return;
+                                }
+                                await loadAdminData();
+                              }}
+                            >
+                              <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '800' }}>Reject</Text>
+                            </TouchableOpacity>
+                          </View>
+                        )}
+                      </View>
+                    ))
+                  )}
                 </View>
               </View>
             )}

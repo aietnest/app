@@ -81,19 +81,13 @@ export const ProfileScreen: React.FC<{ navigation: any }> = ({ navigation }) => 
 
   const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
 
-  // Account security modals (Change Password / Sign Out / Delete Account)
+  // Account security modals (Change Password / Sign Out)
   const [showChangePasswordModal, setShowChangePasswordModal] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmNewPassword, setConfirmNewPassword] = useState('');
   const [passwordBusy, setPasswordBusy] = useState(false);
   const [passwordError, setPasswordError] = useState('');
-
-  const [showDeleteModal, setShowDeleteModal] = useState(false);
-  const [deletePassword, setDeletePassword] = useState('');
-  const [deleteConfirmText, setDeleteConfirmText] = useState('');
-  const [deleteBusy, setDeleteBusy] = useState(false);
-  const [deleteError, setDeleteError] = useState('');
 
   const applyNewAvatar = async (newUri: string | undefined) => {
     try {
@@ -215,16 +209,19 @@ export const ProfileScreen: React.FC<{ navigation: any }> = ({ navigation }) => 
   const handleVerifyDevice = () => {
     Alert.alert(
       '✅ Authorized Primary Device',
-      `Device Model: ${profile?.deviceModel || 'Samsung Galaxy S23 (Primary)'}\nHardware ID: ${profile?.activeDeviceId || 'DEV-SM-S23-9941'}\nBinding Status: Active & Bound\n\nSingle Device Policy is ACTIVE. This device is the only hardware authorized to access your student account.`
+      `Device Model: ${profile?.deviceModel || 'Not yet bound'}\nHardware ID: ${profile?.activeDeviceId || 'Unbound'}\nBinding Status: ${profile?.activeDeviceId ? 'Active & Bound' : 'Unbound'}\n\nSingle Device Policy is ACTIVE. This device is the only hardware authorized to access your student account.`
     );
   };
 
   const handleRequestDeviceReset = async () => {
-    const res = await StorageService.requestAdminDeviceReset(
-      profile?.usn || '1RV22CS089',
-      'Student requested new hardware re-binding'
-    );
-    Alert.alert('Request Submitted to Admin', res.message);
+    const res = await api.requestDeviceReset({
+      reason: 'Student requested new hardware re-binding from profile',
+    });
+    if (res.ok && res.data?.message) {
+      Alert.alert('Request Submitted to Admin', res.data.message);
+    } else {
+      Alert.alert('Request Failed', res.error || 'Unable to reach server. Please try again when online.');
+    }
   };
 
   const handleChangePasswordSubmit = async () => {
@@ -270,33 +267,6 @@ export const ProfileScreen: React.FC<{ navigation: any }> = ({ navigation }) => 
         },
       },
     ]);
-  };
-
-  const handleDeleteAccountSubmit = async () => {
-    setDeleteError('');
-    if (deleteConfirmText.trim().toUpperCase() !== 'DELETE') {
-      setDeleteError('Type DELETE in uppercase to confirm permanent account removal.');
-      return;
-    }
-    if (!deletePassword) {
-      setDeleteError('Enter your current password to verify your identity.');
-      return;
-    }
-    setDeleteBusy(true);
-    try {
-      const res = await api.studentDeleteAccount(deletePassword);
-      if (!res.ok) {
-        setDeleteError(res.error || 'Unable to delete account.');
-        return;
-      }
-      setShowDeleteModal(false);
-      setDeletePassword('');
-      setDeleteConfirmText('');
-      Alert.alert('Account Deleted', 'Your account has been permanently removed and personal contact data anonymized.');
-      SecureSessionService.notifyStudentUnauthorized();
-    } finally {
-      setDeleteBusy(false);
-    }
   };
 
   return (
@@ -545,11 +515,11 @@ export const ProfileScreen: React.FC<{ navigation: any }> = ({ navigation }) => 
           <View style={styles.deviceSpecsBox}>
             <View style={styles.specRow}>
               <Text style={styles.specLabel}>Authorized Hardware:</Text>
-              <Text style={styles.specVal}>{profile?.deviceModel || 'Samsung Galaxy S23'}</Text>
+              <Text style={styles.specVal}>{profile?.deviceModel || 'Not bound yet'}</Text>
             </View>
             <View style={styles.specRow}>
               <Text style={styles.specLabel}>Hardware ID:</Text>
-              <Text style={styles.specValMono}>{profile?.activeDeviceId || 'DEV-SM-S23-9941'}</Text>
+              <Text style={styles.specValMono}>{profile?.activeDeviceId || 'Unbound'}</Text>
             </View>
             <View style={styles.specRow}>
               <Text style={styles.specLabel}>Allowed Logins:</Text>
@@ -656,7 +626,7 @@ export const ProfileScreen: React.FC<{ navigation: any }> = ({ navigation }) => 
           </TouchableOpacity>
 
           <TouchableOpacity
-            style={styles.accountActionBtn}
+            style={[styles.accountActionBtn, { marginBottom: 0 }]}
             onPress={handleSignOut}
             activeOpacity={0.82}
           >
@@ -665,20 +635,12 @@ export const ProfileScreen: React.FC<{ navigation: any }> = ({ navigation }) => 
             <ChevronRight size={15} color={colors.textSecondary} />
           </TouchableOpacity>
 
-          <TouchableOpacity
-            style={[styles.accountActionBtn, styles.accountDeleteBtn]}
-            onPress={() => {
-              setDeleteError('');
-              setDeletePassword('');
-              setDeleteConfirmText('');
-              setShowDeleteModal(true);
-            }}
-            activeOpacity={0.82}
-          >
-            <Trash2 size={16} color="#DC2626" />
-            <Text style={[styles.accountActionBtnText, { color: '#DC2626' }]}>Delete Account Permanently</Text>
-            <ChevronRight size={15} color="#DC2626" />
-          </TouchableOpacity>
+          <View style={{ marginTop: 10, padding: 10, borderRadius: 10, backgroundColor: '#F1F5F9', flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <Lock size={14} color={colors.textSecondary} />
+            <Text style={{ flex: 1, fontSize: 11, color: colors.textSecondary, lineHeight: 16 }}>
+              Student accounts cannot be self-deleted. Contact the Administrative Officer (AO) desk to request account removal.
+            </Text>
+          </View>
         </View>
 
         {/* Footer Brand */}
@@ -751,62 +713,6 @@ export const ProfileScreen: React.FC<{ navigation: any }> = ({ navigation }) => 
                 <ActivityIndicator size="small" color="#FFFFFF" />
               ) : (
                 <Text style={styles.saveBtnText}>Update Password</Text>
-              )}
-            </TouchableOpacity>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
-
-      {/* Delete Account Confirmation Modal */}
-      <Modal
-        visible={showDeleteModal}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setShowDeleteModal(false)}
-      >
-        <KeyboardAvoidingView behavior={KBV_BEHAVIOR} style={styles.secModalOverlay}>
-          <View style={styles.secModalCard}>
-            <View style={styles.secModalHeader}>
-              <Text style={[styles.secModalTitle, { color: '#DC2626' }]}>Delete Account</Text>
-              <TouchableOpacity onPress={() => setShowDeleteModal(false)} hitSlop={ICON_HIT_SLOP}>
-                <X size={20} color={colors.textSecondary} />
-              </TouchableOpacity>
-            </View>
-            <Text style={styles.secModalWarnText}>
-              This permanently removes your login credentials and profile, and anonymizes your personal contact details from historical records. Institutional gate records may be retained anonymized for audit compliance.
-            </Text>
-            <Text style={styles.fieldLabel}>Type DELETE to confirm</Text>
-            <View style={[styles.inputContainer, { marginBottom: 10 }]}>
-              <TextInput
-                style={styles.inputField}
-                value={deleteConfirmText}
-                onChangeText={setDeleteConfirmText}
-                autoCapitalize="characters"
-                placeholder="DELETE"
-              />
-            </View>
-            <Text style={styles.fieldLabel}>Current Password</Text>
-            <View style={[styles.inputContainer, { marginBottom: 10 }]}>
-              <Key size={15} color={colors.textSecondary} />
-              <TextInput
-                style={styles.inputField}
-                value={deletePassword}
-                onChangeText={setDeletePassword}
-                secureTextEntry
-                autoCapitalize="none"
-                placeholder="Enter current password"
-              />
-            </View>
-            {!!deleteError && <Text style={styles.secModalError}>{deleteError}</Text>}
-            <TouchableOpacity
-              style={[styles.saveBtn, { backgroundColor: '#DC2626' }, deleteBusy && { opacity: 0.7 }]}
-              onPress={handleDeleteAccountSubmit}
-              disabled={deleteBusy}
-            >
-              {deleteBusy ? (
-                <ActivityIndicator size="small" color="#FFFFFF" />
-              ) : (
-                <Text style={styles.saveBtnText}>Permanently Delete Account</Text>
               )}
             </TouchableOpacity>
           </View>

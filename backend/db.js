@@ -306,6 +306,7 @@ const initialData = {
   auditLogs: [],
   profiles: {},
   studentAuth: {},
+  deviceResetRequests: [],
 };
 
 const REQUIRED_ARRAYS = [
@@ -322,6 +323,7 @@ const REQUIRED_ARRAYS = [
   'vehicleBookings',
   'gateLogs',
   'auditLogs',
+  'deviceResetRequests',
 ];
 
 function isPlainObject(val) {

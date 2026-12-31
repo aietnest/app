@@ -158,6 +158,64 @@ function getOrCreateStudentProfile(db, usn) {
   return null;
 }
 
+// Helper to sanitize client deviceId / deviceModel
+function normalizeDeviceId(raw) {
+  if (typeof raw !== 'string') return '';
+  const cleaned = raw.trim().replace(/[^A-Za-z0-9._:-]/g, '').slice(0, 120);
+  return cleaned.length >= 6 ? cleaned : '';
+}
+
+function getBoundDeviceInfo(db, usn) {
+  const cleanUsn = String(usn || '').trim().toUpperCase();
+  const studentRec = (db.students || []).find((s) => String(s.usn).toUpperCase() === cleanUsn);
+  const profileRec = db.profiles && db.profiles[cleanUsn];
+  const authRec = db.studentAuth && db.studentAuth[cleanUsn];
+  const activeDeviceId =
+    normalizeDeviceId(studentRec?.activeDeviceId) ||
+    normalizeDeviceId(profileRec?.activeDeviceId) ||
+    normalizeDeviceId(authRec?.activeDeviceId) ||
+    '';
+  const deviceModel =
+    clampString(studentRec?.deviceModel || profileRec?.deviceModel || authRec?.deviceModel, 100) || '';
+  return { activeDeviceId, deviceModel, studentRec, profileRec, authRec };
+}
+
+function setBoundDeviceInfo(db, usn, deviceId, deviceModel) {
+  const cleanUsn = String(usn || '').trim().toUpperCase();
+  const cleanId = normalizeDeviceId(deviceId);
+  const cleanModel = clampString(deviceModel, 100);
+
+  if (db.profiles && db.profiles[cleanUsn]) {
+    db.profiles[cleanUsn].activeDeviceId = cleanId;
+    db.profiles[cleanUsn].deviceModel = cleanModel;
+  }
+  if (db.profile && String(db.profile.usn).toUpperCase() === cleanUsn) {
+    db.profile.activeDeviceId = cleanId;
+    db.profile.deviceModel = cleanModel;
+  }
+  if (db.studentAuth && db.studentAuth[cleanUsn]) {
+    db.studentAuth[cleanUsn].activeDeviceId = cleanId;
+    db.studentAuth[cleanUsn].deviceModel = cleanModel;
+  }
+  if (!Array.isArray(db.students)) db.students = [];
+  const idx = db.students.findIndex((s) => String(s.usn).toUpperCase() === cleanUsn);
+  if (idx >= 0) {
+    db.students[idx].activeDeviceId = cleanId;
+    db.students[idx].deviceModel = cleanModel;
+  }
+}
+
+// Attach activeDeviceId & deviceModel onto returned profile so UI displays real binding
+function enrichProfileWithDevice(db, profile) {
+  if (!profile || !profile.usn) return profile;
+  const info = getBoundDeviceInfo(db, profile.usn);
+  return {
+    ...profile,
+    activeDeviceId: info.activeDeviceId || '',
+    deviceModel: info.deviceModel || '',
+  };
+}
+
 // Express 4 safe async wrapper so rejected promises ALWAYS reach the global error handler
 const asyncHandler = (fn) => (req, res, next) => {
   Promise.resolve(fn(req, res, next)).catch(next);
@@ -465,10 +523,57 @@ app.post(
     }
 
     const canonicalUsn = String(studentAuth.usn).toUpperCase();
-    clearLoginAttempts(rateKey);
-    const { token, expiresAt } = signToken({ ...studentAuth, usn: canonicalUsn, role: 'Student' });
-    const profile = await executeMutation((db) => {
-      const p = getOrCreateStudentProfile(db, canonicalUsn);
+    const deviceId = normalizeDeviceId(req.body?.deviceId);
+    const deviceModel = clampString(req.body?.deviceModel, 100, 'Unknown Device');
+
+    // Enforce Single-Device Binding Policy on the server!
+    const deviceCheck = await executeMutation((db) => {
+      const bound = getBoundDeviceInfo(db, canonicalUsn);
+      if (bound.activeDeviceId) {
+        // Bound to a device already — reject if missing or different deviceId
+        if (!deviceId || deviceId !== bound.activeDeviceId) {
+          appendAuditLog(db, {
+            actor: canonicalUsn,
+            role: 'Student',
+            action: 'STUDENT_LOGIN_BLOCKED_OTHER_DEVICE',
+            targetType: 'student',
+            targetId: canonicalUsn,
+            outcome: 'DENIED',
+            ip,
+            details: `Bound to ${bound.deviceModel || 'primary device'} (${bound.activeDeviceId.slice(0, 12)}...). Attempt from ${deviceModel} (${deviceId ? deviceId.slice(0, 12) : 'missing'}).`,
+          });
+          return {
+            status: 403,
+            forceWrite: true,
+            body: {
+              error: `Single-device policy: this account is already logged in on "${bound.deviceModel || 'another device'}". Ask Admin (AO or Warden) to approve a device change.`,
+              code: 'DEVICE_LOCKED',
+              boundDeviceModel: bound.deviceModel || 'Primary Device',
+              canRequestReset: true,
+            },
+          };
+        }
+        // Same device — keep model name fresh if provided
+        if (deviceModel && deviceModel !== bound.deviceModel && deviceModel !== 'Unknown Device') {
+          setBoundDeviceInfo(db, canonicalUsn, bound.activeDeviceId, deviceModel);
+        }
+      } else if (deviceId) {
+        // First login (or post-admin reset) — bind this device!
+        setBoundDeviceInfo(db, canonicalUsn, deviceId, deviceModel);
+        appendAuditLog(db, {
+          actor: canonicalUsn,
+          role: 'Student',
+          action: 'STUDENT_DEVICE_BOUND',
+          targetType: 'student',
+          targetId: canonicalUsn,
+          outcome: 'SUCCESS',
+          ip,
+          details: `Bound primary device: ${deviceModel} (${deviceId.slice(0, 12)}...)`,
+        });
+      }
+
+      const p = enrichProfileWithDevice(db, getOrCreateStudentProfile(db, canonicalUsn));
+      clearLoginAttempts(rateKey);
       appendAuditLog(db, {
         actor: canonicalUsn,
         role: 'Student',
@@ -476,7 +581,18 @@ app.post(
         outcome: 'SUCCESS',
         ip,
       });
-      return p;
+      return { status: 200, profile: p, activeDeviceId: deviceId || bound.activeDeviceId };
+    });
+
+    if (deviceCheck.status !== 200) {
+      return res.status(deviceCheck.status).json(deviceCheck.body);
+    }
+
+    const { token, expiresAt } = signToken({
+      ...studentAuth,
+      usn: canonicalUsn,
+      role: 'Student',
+      deviceId: deviceCheck.activeDeviceId || undefined,
     });
 
     res.json({
@@ -485,10 +601,10 @@ app.post(
       user: {
         role: 'Student',
         usn: canonicalUsn,
-        name: profile?.name || studentAuth.name,
+        name: deviceCheck.profile?.name || studentAuth.name,
         email: studentAuth.email,
       },
-      profile,
+      profile: deviceCheck.profile,
     });
   })
 );
@@ -558,8 +674,18 @@ app.post(
       }
     }
 
+    const regDeviceId = normalizeDeviceId(req.body?.deviceId);
+    const regDeviceModel = clampString(req.body?.deviceModel, 100, 'Mobile App');
     const passwordHash = hashPassword(password);
-    const studentAuth = { usn, email, name, role: 'Student', passwordHash };
+    const studentAuth = {
+      usn,
+      email,
+      name,
+      role: 'Student',
+      passwordHash,
+      activeDeviceId: regDeviceId,
+      deviceModel: regDeviceId ? regDeviceModel : '',
+    };
 
     if (USE_POSTGRES) {
       try {
@@ -596,6 +722,8 @@ app.post(
         leavesCount: 0,
         isOutingBlocked: false,
         outingBlockReason: null,
+        activeDeviceId: regDeviceId,
+        deviceModel: regDeviceId ? regDeviceModel : '',
       };
       db.profiles[usn] = newProfile;
 
@@ -609,8 +737,8 @@ app.post(
           branch,
           year: '1st Year',
           guardianContact,
-          deviceModel: clampString(req.body?.deviceModel, 100, 'Mobile App'),
-          activeDeviceId: generateRecordId('DEV').slice(0, 20),
+          deviceModel: regDeviceId ? regDeviceModel : '',
+          activeDeviceId: regDeviceId,
           isInsideCampus: true,
         });
       }
@@ -623,11 +751,15 @@ app.post(
         targetId: usn,
         outcome: 'SUCCESS',
         ip,
+        details: regDeviceId ? `Bound device: ${regDeviceModel}` : 'No device ID provided on registration',
       });
       return newProfile;
     });
 
-    const { token, expiresAt } = signToken(studentAuth);
+    const { token, expiresAt } = signToken({
+      ...studentAuth,
+      deviceId: regDeviceId || undefined,
+    });
     res.status(201).json({
       token,
       expiresAt,
@@ -701,23 +833,39 @@ app.post(
   })
 );
 
-// Play Store Account Deletion Compliance (requires current password + revokes token + anonymizes PII)
+// Students are NOT permitted to self-delete their accounts (prevents bypassing curfew/device locks).
+// Account removal is strictly managed by the Administrative Officer (AO).
 app.delete(
   '/api/auth/student/account',
   requireAuth,
-  requireRole('Student'),
-  authLimiter,
+  asyncHandler(async (req, res) => {
+    await executeMutation((db) => {
+      appendAuditLog(db, {
+        actor: req.user.sub,
+        role: req.user.role,
+        action: 'STUDENT_SELF_DELETE_BLOCKED',
+        targetType: 'student',
+        targetId: req.user.usn || req.user.sub,
+        outcome: 'DENIED',
+        ip: getClientIp(req),
+      });
+    });
+    return res.status(403).json({
+      error: 'Students cannot delete their own accounts. Please contact the Administrative Officer (AO) desk for account closure.',
+    });
+  })
+);
+
+// AO-only permanent account deletion & PII anonymization
+app.delete(
+  '/api/admin/students/:usn',
+  requireAuth,
+  requireRole('AO'),
   asyncHandler(async (req, res) => {
     const ip = getClientIp(req);
-    const currentPassword = typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
-    if (!currentPassword) {
-      return res.status(400).json({ error: 'Current password is required to delete your account.' });
-    }
-
-    const usn = req.user.usn;
-    const studentAuth = await findStudentAuth(usn);
-    if (!studentAuth || !verifyPassword(currentPassword, studentAuth.passwordHash)) {
-      return res.status(401).json({ error: 'Incorrect password. Account deletion cancelled.' });
+    const usn = clampString(req.params.usn, 20).toUpperCase();
+    if (!isValidUsn(usn)) {
+      return res.status(400).json({ error: 'Valid student USN is required.' });
     }
 
     if (USE_POSTGRES) {
@@ -729,7 +877,6 @@ app.delete(
       if (db.studentAuth && db.studentAuth[usn]) {
         delete db.studentAuth[usn];
       }
-      // Remove personal profile & notifications; anonymize historical audit/gate records for institutional integrity
       if (db.profiles && db.profiles[usn]) {
         delete db.profiles[usn];
       }
@@ -741,6 +888,9 @@ app.delete(
       }
       if (Array.isArray(db.notifications)) {
         db.notifications = db.notifications.filter((n) => String(n.usn || '').toUpperCase() !== usn);
+      }
+      if (Array.isArray(db.deviceResetRequests)) {
+        db.deviceResetRequests = db.deviceResetRequests.filter((r) => String(r.usn || '').toUpperCase() !== usn);
       }
       for (const collection of [db.outings, db.leaves, db.gateLogs, db.aoPetitions, db.vehicleBookings, db.messRatings]) {
         if (!Array.isArray(collection)) continue;
@@ -754,19 +904,247 @@ app.delete(
       }
 
       appendAuditLog(db, {
-        actor: usn,
-        role: 'Student',
-        action: 'STUDENT_ACCOUNT_DELETED',
+        actor: req.user.sub,
+        role: req.user.role,
+        action: 'ADMIN_STUDENT_ACCOUNT_DELETED',
         targetType: 'student',
         targetId: usn,
         outcome: 'SUCCESS',
         ip,
-        details: 'Student auth removed and personal contact data anonymized.',
+        details: 'Student auth removed and personal contact data anonymized by AO.',
       });
     });
 
-    revokeToken(req.user);
-    res.json({ success: true, message: 'Your account has been permanently deleted.' });
+    res.json({ success: true, message: `Account ${usn} has been permanently deleted.` });
+  })
+);
+
+// =========================================================
+// SINGLE-DEVICE RESET REQUESTS (Student -> Admin Approval)
+// =========================================================
+app.post(
+  '/api/auth/student/request-device-reset',
+  authLimiter,
+  asyncHandler(async (req, res) => {
+    const ip = getClientIp(req);
+    const requestedDeviceId = normalizeDeviceId(req.body?.deviceId);
+    const requestedDeviceModel = clampString(req.body?.deviceModel, 100, 'New Device');
+    const reason = clampString(req.body?.reason, 400, 'Student requested device change');
+
+    let canonicalUsn = null;
+    let studentName = '';
+
+    // Allow EITHER authenticated Student Bearer token OR valid USN/email + password (for blocked new device)
+    const bearer = extractBearerToken(req);
+    const tokenPayload = bearer ? verifyToken(bearer) : null;
+    if (tokenPayload && tokenPayload.role === 'Student' && !(await isTokenRevokedAsync(tokenPayload))) {
+      canonicalUsn = tokenPayload.usn;
+      studentName = tokenPayload.name || canonicalUsn;
+    } else {
+      const rawIdentifier = clampString(
+        req.body?.usn || req.body?.identifier || req.body?.email,
+        160
+      );
+      const password = typeof req.body?.password === 'string' ? req.body.password : '';
+      if (!rawIdentifier || !password) {
+        return res.status(400).json({ error: 'USN/email and password are required to submit a device reset request.' });
+      }
+      const studentAuth = await findStudentAuth(rawIdentifier);
+      if (!studentAuth || !verifyPassword(password, studentAuth.passwordHash)) {
+        return res.status(401).json({ error: 'Invalid credentials. Device reset request denied.' });
+      }
+      canonicalUsn = String(studentAuth.usn).toUpperCase();
+      studentName = studentAuth.name || canonicalUsn;
+    }
+
+    const result = await executeMutation((db) => {
+      if (!Array.isArray(db.deviceResetRequests)) db.deviceResetRequests = [];
+      const bound = getBoundDeviceInfo(db, canonicalUsn);
+      const existingPending = db.deviceResetRequests.find(
+        (r) => String(r.usn).toUpperCase() === canonicalUsn && r.status === 'Pending'
+      );
+
+      if (existingPending) {
+        existingPending.reason = reason;
+        existingPending.requestedDeviceId = requestedDeviceId || existingPending.requestedDeviceId;
+        existingPending.requestedDeviceModel = requestedDeviceModel || existingPending.requestedDeviceModel;
+        existingPending.requestedAt = new Date().toISOString();
+        return { request: existingPending, updated: true };
+      }
+
+      const record = {
+        id: generateRecordId('DRESET'),
+        usn: canonicalUsn,
+        studentName: bound.profileRec?.name || studentName,
+        roomNumber: bound.profileRec?.roomNumber || bound.studentRec?.roomNumber || '',
+        currentDeviceId: bound.activeDeviceId || '',
+        currentDeviceModel: bound.deviceModel || 'Unknown Device',
+        requestedDeviceId,
+        requestedDeviceModel,
+        reason,
+        status: 'Pending',
+        requestedAt: new Date().toISOString(),
+      };
+      db.deviceResetRequests.unshift(record);
+
+      appendAuditLog(db, {
+        actor: canonicalUsn,
+        role: 'Student',
+        action: 'DEVICE_RESET_REQUESTED',
+        targetType: 'deviceReset',
+        targetId: record.id,
+        outcome: 'SUCCESS',
+        ip,
+        details: `Requested switch from ${record.currentDeviceModel} to ${record.requestedDeviceModel}`,
+      });
+      return { request: record, updated: false };
+    });
+
+    res.status(result.updated ? 200 : 201).json({
+      success: true,
+      request: result.request,
+      message: result.updated
+        ? 'Your pending device reset request has been updated. Please wait for Admin (AO/Warden) approval.'
+        : 'Device reset request sent to Admin (AO/Warden). Once approved, you can sign in on your new device.',
+    });
+  })
+);
+
+app.get(
+  '/api/admin/device-resets',
+  requireAuth,
+  requireRole('AO', 'Warden'),
+  asyncHandler(async (req, res) => {
+    const db = await readDbAsync();
+    res.json(db.deviceResetRequests || []);
+  })
+);
+
+app.put(
+  '/api/admin/device-resets/:id/approve',
+  requireAuth,
+  requireRole('AO', 'Warden'),
+  asyncHandler(async (req, res) => {
+    const remarks = clampString(req.body?.remarks, 300, 'Approved by Admin. You may now sign in on your new device.');
+    const result = await executeMutation((db) => {
+      if (!Array.isArray(db.deviceResetRequests)) db.deviceResetRequests = [];
+      const rec = db.deviceResetRequests.find((r) => r.id === req.params.id);
+      if (!rec) return { status: 404, body: { error: 'Device reset request not found.' } };
+      if (rec.status !== 'Pending') {
+        return { status: 409, body: { error: `Request already processed (${rec.status}).` } };
+      }
+
+      // Clear old binding so the student's new phone binds automatically on next sign-in (and kicks out old device!)
+      setBoundDeviceInfo(db, rec.usn, '', '');
+
+      rec.status = 'Approved';
+      rec.reviewedBy = `${req.user.name} (${req.user.role})`;
+      rec.reviewedAt = new Date().toISOString();
+      rec.adminRemarks = remarks;
+
+      if (!Array.isArray(db.notifications)) db.notifications = [];
+      db.notifications.unshift({
+        id: generateRecordId('NOTIF'),
+        usn: rec.usn,
+        title: 'Device Change Approved',
+        message: `${req.user.role} approved your device reset request. You can now sign in on your new device.`,
+        timestamp: 'Just now',
+        read: false,
+      });
+
+      appendAuditLog(db, {
+        actor: req.user.sub,
+        role: req.user.role,
+        action: 'DEVICE_RESET_APPROVED',
+        targetType: 'student',
+        targetId: rec.usn,
+        outcome: 'SUCCESS',
+        ip: getClientIp(req),
+        details: `Previous device unbound for ${rec.usn}`,
+      });
+
+      return { status: 200, body: { success: true, request: rec } };
+    });
+
+    res.status(result.status).json(result.body);
+  })
+);
+
+app.put(
+  '/api/admin/device-resets/:id/reject',
+  requireAuth,
+  requireRole('AO', 'Warden'),
+  asyncHandler(async (req, res) => {
+    const remarks = clampString(req.body?.remarks, 300, 'Device change request declined by Admin.');
+    const result = await executeMutation((db) => {
+      if (!Array.isArray(db.deviceResetRequests)) db.deviceResetRequests = [];
+      const rec = db.deviceResetRequests.find((r) => r.id === req.params.id);
+      if (!rec) return { status: 404, body: { error: 'Device reset request not found.' } };
+      if (rec.status !== 'Pending') {
+        return { status: 409, body: { error: `Request already processed (${rec.status}).` } };
+      }
+
+      rec.status = 'Rejected';
+      rec.reviewedBy = `${req.user.name} (${req.user.role})`;
+      rec.reviewedAt = new Date().toISOString();
+      rec.adminRemarks = remarks;
+
+      appendAuditLog(db, {
+        actor: req.user.sub,
+        role: req.user.role,
+        action: 'DEVICE_RESET_REJECTED',
+        targetType: 'student',
+        targetId: rec.usn,
+        outcome: 'SUCCESS',
+        ip: getClientIp(req),
+        details: remarks,
+      });
+
+      return { status: 200, body: { success: true, request: rec } };
+    });
+
+    res.status(result.status).json(result.body);
+  })
+);
+
+// Direct one-click admin reset even without a pending request
+app.post(
+  '/api/admin/students/:usn/reset-device',
+  requireAuth,
+  requireRole('AO', 'Warden'),
+  asyncHandler(async (req, res) => {
+    const cleanUsn = clampString(req.params.usn, 20).toUpperCase();
+    if (!isValidUsn(cleanUsn)) return res.status(400).json({ error: 'Valid USN is required.' });
+
+    const result = await executeMutation((db) => {
+      const bound = getBoundDeviceInfo(db, cleanUsn);
+      if (!bound.profileRec && !bound.studentRec && !bound.authRec) {
+        return { status: 404, body: { error: 'Student not found.' } };
+      }
+      setBoundDeviceInfo(db, cleanUsn, '', '');
+      if (Array.isArray(db.deviceResetRequests)) {
+        db.deviceResetRequests.forEach((r) => {
+          if (String(r.usn).toUpperCase() === cleanUsn && r.status === 'Pending') {
+            r.status = 'Approved';
+            r.reviewedBy = `${req.user.name} (${req.user.role})`;
+            r.reviewedAt = new Date().toISOString();
+            r.adminRemarks = 'Reset directly by Admin.';
+          }
+        });
+      }
+      appendAuditLog(db, {
+        actor: req.user.sub,
+        role: req.user.role,
+        action: 'ADMIN_DEVICE_RESET_DIRECT',
+        targetType: 'student',
+        targetId: cleanUsn,
+        outcome: 'SUCCESS',
+        ip: getClientIp(req),
+      });
+      return { status: 200, body: { success: true, message: `Device binding cleared for ${cleanUsn}.` } };
+    });
+
+    res.status(result.status).json(result.body);
   })
 );
 
@@ -775,12 +1153,23 @@ app.get(
   requireAuth,
   asyncHandler(async (req, res) => {
     if (req.user.role === 'Student') {
+      const db = await readDbAsync();
+      const bound = getBoundDeviceInfo(db, req.user.usn);
+      // If admin reset device binding OR account moved to another device, kick out old session!
+      if (req.user.deviceId && req.user.deviceId !== bound.activeDeviceId) {
+        return res.status(401).json({
+          error: 'This device is no longer authorized for this account (device binding was reset by Admin). Please sign in again.',
+          code: 'DEVICE_REVOKED',
+        });
+      }
       const student = await findStudentAuth(req.user.usn);
       return res.json({
         role: 'Student',
         usn: req.user.usn,
         name: student?.name || req.user.name,
         email: student?.email || req.user.email,
+        activeDeviceId: bound.activeDeviceId || undefined,
+        deviceModel: bound.deviceModel || undefined,
         expiresAt: new Date(req.user.exp).toISOString(),
       });
     }
@@ -843,7 +1232,7 @@ app.get('/api/profile', requireAuth, requireRole('Student', 'AO', 'Warden', 'SWO
   if (!profile) {
     return res.status(404).json({ error: 'Student profile not found.' });
   }
-  res.json(profile);
+  res.json(enrichProfileWithDevice(db, profile));
 }));
 
 app.put(

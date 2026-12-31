@@ -28,15 +28,11 @@ AIETNEST is the hostel management mobile and web application for students, warde
 When offline, AIETNEST caches verified snapshots locally using SHA-256 checksummed storage and queues pending student writes securely until connectivity returns.
 
 ## 6. Data Retention & Account Deletion
-Students may permanently delete their account at any time inside the app:
-1. Open **Profile** → **Account & Security** → **Delete Account Permanently**.
-2. Type `DELETE` and enter your current password to confirm.
+To preserve campus safety, curfew, and audit integrity, students cannot self-delete accounts directly inside the app. Students may request account deletion or data removal at any time by contacting the **Administrative Officer (AO) desk** or emailing `REPLACE_WITH_SUPPORT_EMAIL@aiet.edu.in` (include your USN).
 
-When deleted:
-- Your authentication credentials, active session tokens, profile record, and notifications are permanently removed.
+When an account is deleted by the AO:
+- Your authentication credentials, profile record, device binding, and notifications are permanently removed.
 - Personal contact details (`studentName`, `contactNumber`, `emergencyContact`) on historical gate/pass records are anonymized while retaining non-identifying timestamps required for institutional safety audits.
-
-You may also request account deletion or data corrections by emailing `REPLACE_WITH_SUPPORT_EMAIL@aiet.edu.in` (include your USN).
 
 ## 7. Children's Privacy
 AIETNEST is intended for enrolled college students (18+) and authorized institutional staff.
