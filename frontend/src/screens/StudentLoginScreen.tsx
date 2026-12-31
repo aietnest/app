@@ -9,6 +9,7 @@ import {
   KeyboardAvoidingView,
   ActivityIndicator,
   Platform,
+  Image,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -147,7 +148,11 @@ export const StudentLoginScreen: React.FC<StudentLoginScreenProps> = ({
           {/* Brand Header */}
           <View style={styles.brandHeader}>
             <View style={styles.brandIconWrap}>
-              <Home size={28} color="#FFFFFF" />
+              <Image
+                source={require('../../assets/alvas-logo.png')}
+                style={styles.brandLogo}
+                resizeMode="contain"
+              />
             </View>
             <Text style={styles.brandTitle}>AIETNEST</Text>
             <Text style={styles.brandSubtitle}>AIET Hostel Management Portal</Text>
@@ -411,15 +416,22 @@ const styles = StyleSheet.create({
     width: 56,
     height: 56,
     borderRadius: 16,
-    backgroundColor: colors.primary,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 10,
-    shadowColor: colors.primary,
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.25,
-    shadowRadius: 12,
-    elevation: 4,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.08,
+    shadowRadius: 10,
+    elevation: 3,
+    overflow: 'hidden',
+  },
+  brandLogo: {
+    width: 48,
+    height: 48,
   },
   brandTitle: {
     fontSize: 24,
